@@ -314,6 +314,9 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   const [isHowOpen, setIsHowOpen] = useState(false);
   const closeHow = useCallback(() => setIsHowOpen(false), []);
 
+  // --- Quick menorah-style popover (in-game) ---
+  const [isStyleOpen, setIsStyleOpen] = useState(false);
+
   // Default camera-window placement for the current screen. Re-applied when the game starts,
   // the screen is resized / rotated or the language (layout direction) changes - until the
   // user moves or resizes the window themselves.
@@ -874,6 +877,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     <button onClick={onReset} className="bg-red-500/80 hover:bg-red-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">{t.resetBtn}</button>
                     <button onClick={onToggleDebug} className={`text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
                     <button onClick={() => setIsHowOpen(true)} className="bg-blue-600/80 hover:bg-blue-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">❓ {howItWorksLabel(lang)}</button>
+                    <button onClick={() => setIsStyleOpen((v) => !v)} aria-expanded={isStyleOpen} className="bg-purple-600/80 hover:bg-purple-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">🎨 {t.menorahStyle}</button>
                 </div>
                 {/* Instruction text: only where there is room for it (hidden on phones, where the
                     same steps are shown on the welcome screen) */}
@@ -891,6 +895,23 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                 </div>
             </div>
             
+            {/* Quick menorah-style switcher */}
+            {isStyleOpen && (
+                <div className="fixed inset-0 z-[70] pointer-events-auto" onClick={() => setIsStyleOpen(false)}>
+                    <div
+                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl backdrop-blur-md p-4"
+                        onClick={(e) => e.stopPropagation()}
+                        dir={isRTL ? 'rtl' : 'ltr'}
+                    >
+                        <div className="flex justify-between items-center mb-3">
+                            <span className="font-bold text-amber-400">{t.menorahStyle}</span>
+                            <button onClick={() => setIsStyleOpen(false)} aria-label="Close" className="text-gray-400 hover:text-white">✕</button>
+                        </div>
+                        <ThemePicker value={menorahTheme} onChange={(th) => { setMenorahTheme(th); setIsStyleOpen(false); }} lang={lang} compact />
+                    </div>
+                </div>
+            )}
+
             {/* Credits Footer */}
             <div className="absolute bottom-1 w-full text-center pointer-events-none pb-1 z-20">
                  <p className="text-[10px] md:text-xs text-gray-500/50 font-light" dir="ltr">

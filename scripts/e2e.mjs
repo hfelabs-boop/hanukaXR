@@ -195,6 +195,13 @@ async function handGame(browser) {
   ok('how-it-works: Escape closes the dialog');
 
   await startGame(page);
+  // Quick style switcher during the game
+  await page.getByRole('button', { name: /Menorah Style/ }).click();
+  await page.getByRole('dialog').count(); // (popover is not a dialog; just let it render)
+  await page.locator('[data-theme="classic"]').last().click();
+  check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-theme') === 'classic'), 'in-game style switcher changes the style');
+  await page.getByRole('button', { name: /Menorah Style/ }).click();
+  await page.locator('[data-theme="realistic"]').last().click();
   await page.getByRole('button', { name: /How does it work/ }).click();
   check(await dialog.getByText('Landmark detection').isVisible(), 'how-it-works: available in-game (English, engineers)');
   await shot(page, '2-how-it-works-engineers-en');

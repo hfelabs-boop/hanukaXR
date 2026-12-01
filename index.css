@@ -1,0 +1,21 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  margin: 0;
+  background-color: #050510;
+  color: white;
+  overflow: hidden; /* Prevent scrolling on mobile */
+}
+
+body {
+  font-family: 'Fredoka', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Ensure canvas covers everything */
+#root {
+  width: 100vw;
+  height: 100vh;
+}

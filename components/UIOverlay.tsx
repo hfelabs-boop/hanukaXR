@@ -1,0 +1,817 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { GameStep } from '../types';
+
+interface UIOverlayProps {
+  step: GameStep;
+  onStart: () => void;
+  onReset?: () => void;
+  onToggleDebug?: () => void;
+  isDebug?: boolean;
+  targetCandleCount?: number;
+  onUpdateCandleCount?: (delta: number) => void;
+  gameStartTime?: number | null;
+  isWon?: boolean;
+  lightingDuration?: number;
+  shamashDuration?: number;
+  onUpdateLightingDuration?: (delta: number) => void;
+  onUpdateShamashDuration?: (delta: number) => void;
+  showTimer?: boolean;
+  dwellStatus?: string | null;
+  isHandDetected?: boolean;
+  lang: 'he' | 'en';
+  setLang: (lang: 'he' | 'en') => void;
+  trackingMode: 'hand' | 'face';
+  setTrackingMode: (mode: 'hand' | 'face') => void;
+  faceSensitivityY?: number;
+  setFaceSensitivityY?: (v: number) => void;
+  
+  // Calibration
+  showHitAreas?: boolean;
+  setShowHitAreas?: (v: boolean) => void;
+  hitAreaOpacity?: number;
+  setHitAreaOpacity?: (v: number) => void;
+  hitAreaRadius?: number;
+  setHitAreaRadius?: (v: number) => void;
+  shamashHitY?: number;
+  setShamashHitY?: (v: number) => void;
+  candleHitHeight?: number;
+  setCandleHitHeight?: (v: number) => void;
+  dwellHeight?: number;
+  setDwellHeight?: (v: number) => void;
+}
+
+interface TranslationStrings {
+  title: string;
+  welcome: string;
+  welcomeSubHand: string;
+  welcomeSubFace: string;
+  stepsHand: string[];
+  stepsFace: string[];
+  startButton: string;
+  holdSteady: string;
+  winMessage: string;
+  candleCount: string;
+  lightingTime: string;
+  shamashTime: string;
+  resetBtn: string;
+  debugOn: string;
+  debugOff: string;
+  instructionsTitle: string;
+  instructionsBodyHand: [string, (n: number) => string, (n: number) => string, (n: number) => string];
+  instructionsBodyFace: [string, (n: number) => string, (n: number) => string, (n: number) => string];
+  hideHint: string;
+  cameraLabel: string;
+  credits: string;
+  sec: string;
+  s: string;
+  showCam: string;
+  calibration: string;
+  hitAreas: string;
+  opacity: string;
+  hitRadius: string;
+  shamashY: string;
+  candleHitY: string;
+  dwellY: string;
+  settings: string;
+  handLost: string;
+  trackingMode: string;
+  modeHand: string;
+  modeFace: string;
+  faceSensY: string;
+  chooseMode: string;
+}
+
+const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
+  he: {
+    title: "חנוכה XR",
+    welcome: "ברוכים הבאים לחווית הדלקת נרות אינטראקטיבית.",
+    welcomeSubHand: "המשחק משתמש במצלמה כדי לזהות את תנועות הידיים שלכם.",
+    welcomeSubFace: "המשחק משתמש במצלמה כדי לזהות את תנועות הפנים והראש שלכם.",
+    stepsHand: [
+      "1. עשו תנועת \"צביטה\" (Pinch) כדי להחזיק נר.",
+      "2. הצמידו את הלהבה לפתיל הנר כדי להדליק.",
+      "3. לסיום, הניחו את השמש במרכז החנוכייה."
+    ],
+    stepsFace: [
+      "1. הזיזו את הראש כדי לשלוט בסמן (הנר אחוז תמיד).",
+      "2. עמדו מעל פתיל הנר והמתינו כדי להדליק.",
+      "3. לסיום, עמדו במרכז החנוכייה כדי להניח את השמש."
+    ],
+    startButton: "תנו גישה למצלמה כדי להתחיל",
+    holdSteady: "להחזיק יציב",
+    winMessage: "חג חנוכה שמח!",
+    candleCount: "מספר נרות",
+    lightingTime: "זמן הדלקה",
+    shamashTime: "זמן שמש",
+    resetBtn: "איתחול (R)",
+    debugOn: "DEBUG: ON",
+    debugOff: "DEBUG: OFF",
+    instructionsTitle: "הוראות:",
+    instructionsBodyHand: [
+      "\"צביטה\" להחזקת השמש",
+      (l: number) => `הצמד להבה לפתיל (${l} שניות)`,
+      (c: number) => `הדלק ${c} נרות`,
+      (s: number) => `החזק שמש במרכז (${s} שניות)`
+    ],
+    instructionsBodyFace: [
+      "הזזת ראש לשליטה",
+      (l: number) => `השהייה על פתיל (${l} שניות)`,
+      (c: number) => `הדלק ${c} נרות`,
+      (s: number) => `השהייה במרכז (${s} שניות)`
+    ],
+    hideHint: "",
+    cameraLabel: "מצלמה",
+    credits: "נוצר על ידי דימה לייקין, 2025 - מי היה מאמין מה אפשר לעשות עם AI",
+    sec: "שניות",
+    s: "s",
+    showCam: "הצג מצלמה",
+    calibration: "כיול",
+    hitAreas: "אזורי פגיעה",
+    opacity: "שקיפות",
+    hitRadius: "רדיוס פגיעה",
+    shamashY: "גובה שמש",
+    candleHitY: "גובה פגיעה נרות",
+    dwellY: "גובה טיימר",
+    settings: "הגדרות",
+    handLost: "אנחנו לא מזהים אותך - יש לשפר עמדה",
+    trackingMode: "שיטת שליטה",
+    modeHand: "ידיים",
+    modeFace: "פנים",
+    faceSensY: "רגישות גובה (פנים)",
+    chooseMode: "בחר שיטת שליטה:",
+  },
+  en: {
+    title: "Hanukkah XR - Virtual Hand-Tracking Menorah (VHTM)",
+    welcome: "Welcome to an interactive lighting experience.",
+    welcomeSubHand: "This game uses the camera to track your HAND movements.",
+    welcomeSubFace: "This game uses the camera to track your FACE/HEAD movements.",
+    stepsHand: [
+      "1. Use a \"Pinch\" gesture to hold the candle.",
+      "2. Touch the flame to the wick to light it.",
+      "3. Finally, place the Shamash in the center."
+    ],
+    stepsFace: [
+      "1. Move your head to control the cursor (always held).",
+      "2. Hover over the wick to light it.",
+      "3. Finally, hover in the center to place the Shamash."
+    ],
+    startButton: "Enable Camera Access to Start",
+    holdSteady: "Hold Steady",
+    winMessage: "Happy Hanukkah!",
+    candleCount: "Candle Count",
+    lightingTime: "Light Time",
+    shamashTime: "Shamash Time",
+    resetBtn: "Reset (R)",
+    debugOn: "DEBUG: ON",
+    debugOff: "DEBUG: OFF",
+    instructionsTitle: "Instructions:",
+    instructionsBodyHand: [
+      "\"Pinch\" to hold the Shamash",
+      (l: number) => `Touch flame to wick (${l}s)`,
+      (c: number) => `Light ${c} candles`,
+      (s: number) => `Hold Shamash in center (${s}s)`
+    ],
+    instructionsBodyFace: [
+      "Move head to control",
+      (l: number) => `Hover flame on wick (${l}s)`,
+      (c: number) => `Light ${c} candles`,
+      (s: number) => `Hover Shamash in center (${s}s)`
+    ],
+    hideHint: "",
+    cameraLabel: "Camera",
+    credits: "Created by Dima Leikin, 2025 - Who knew AI could do this?",
+    sec: "Seconds",
+    s: "s",
+    showCam: "Show Camera",
+    calibration: "Calibration",
+    hitAreas: "Hit Areas",
+    opacity: "Opacity",
+    hitRadius: "Hit Radius",
+    shamashY: "Shamash Y",
+    candleHitY: "Candle Hit Height",
+    dwellY: "Dwell Y",
+    settings: "Settings",
+    handLost: "We cannot detect you - please adjust your position",
+    trackingMode: "Control Mode",
+    modeHand: "Hands",
+    modeFace: "Face",
+    faceSensY: "Vertical Sensitivity (Face)",
+    chooseMode: "Choose Control Mode:",
+  }
+};
+
+const TimerDisplay: React.FC<{ startTime: number | null, isWon: boolean }> = ({ startTime, isWon }) => {
+    // Use a ref for direct DOM manipulation to avoid Re-renders on every frame (performance optimization)
+    const spanRef = useRef<HTMLSpanElement>(null);
+    const reqRef = useRef<number>(0);
+    
+    useEffect(() => {
+        if (!startTime) {
+            if (spanRef.current) spanRef.current.innerText = "00:00";
+            return;
+        }
+
+        const update = () => {
+            if (!startTime) return;
+            const now = Date.now();
+            const diff = now - startTime;
+            const seconds = Math.floor(diff / 1000);
+            const ms = Math.floor((diff % 1000) / 10);
+            
+            // Direct DOM update
+            if (spanRef.current) {
+                spanRef.current.innerText = `${seconds.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
+            }
+
+            if (!isWon) {
+                reqRef.current = requestAnimationFrame(update);
+            }
+        };
+
+        reqRef.current = requestAnimationFrame(update);
+
+        return () => {
+            if (reqRef.current) cancelAnimationFrame(reqRef.current);
+        };
+    }, [startTime, isWon]);
+
+    return (
+        <div className="bg-black/80 border border-amber-500/50 rounded-lg px-4 py-2 text-center shadow-[0_0_15px_rgba(245,158,11,0.3)] backdrop-blur-md">
+            <span ref={spanRef} className="text-3xl md:text-4xl font-mono font-bold text-amber-500 tracking-wider">
+                00:00
+            </span>
+        </div>
+    );
+};
+
+export const UIOverlay: React.FC<UIOverlayProps> = ({ 
+    step, 
+    onStart, 
+    onReset, 
+    onToggleDebug, 
+    isDebug,
+    targetCandleCount = 8,
+    onUpdateCandleCount,
+    gameStartTime = null,
+    isWon = false,
+    lightingDuration = 1,
+    shamashDuration = 3,
+    onUpdateLightingDuration,
+    onUpdateShamashDuration,
+    showTimer = true,
+    dwellStatus = null,
+    isHandDetected = false,
+    lang,
+    setLang,
+    trackingMode,
+    setTrackingMode,
+    faceSensitivityY,
+    setFaceSensitivityY,
+    showHitAreas, setShowHitAreas,
+    hitAreaOpacity, setHitAreaOpacity,
+    hitAreaRadius, setHitAreaRadius,
+    shamashHitY, setShamashHitY,
+    candleHitHeight, setCandleHitHeight,
+    dwellHeight, setDwellHeight,
+}) => {
+  const t = TRANSLATIONS[lang];
+  const isRTL = lang === 'he';
+  const stepsToUse = trackingMode === 'hand' ? t.stepsHand : t.stepsFace;
+  const welcomeSubToUse = trackingMode === 'hand' ? t.welcomeSubHand : t.welcomeSubFace;
+  const instructionsBodyToUse = trackingMode === 'hand' ? t.instructionsBodyHand : t.instructionsBodyFace;
+
+  // --- Camera Window State ---
+  const [camHidden, setCamHidden] = useState(false);
+  const [camPos, setCamPos] = useState({ x: 20, y: 80 }); 
+  const [camSize, setCamSize] = useState({ w: 260, h: 200 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [isResizing, setIsResizing] = useState(false);
+  
+  // --- Settings Menu State ---
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+
+  // Initialize camera position
+  useEffect(() => {
+    if (window.innerWidth > 768) {
+        // Desktop: Bottom Right, with some padding
+        const dW = 350;
+        const dH = 250;
+        
+        setCamSize({ w: dW, h: dH });
+        setCamPos({ 
+            x: window.innerWidth - dW - 30, 
+            y: window.innerHeight - dH - 30 
+        });
+    } else {
+         // Mobile: Place Camera at Top Opposite to Settings button to avoid overlap
+         // Settings button logic is: isRTL ? 'left-4' : 'right-4'
+         const isRTLInitial = lang === 'he';
+         
+         if (isRTLInitial) {
+             // Settings is Left, Put Camera Top Right
+             setCamPos({ x: window.innerWidth - 130, y: 10 });
+         } else {
+             // Settings is Right, Put Camera Top Left
+             setCamPos({ x: 10, y: 10 });
+         }
+         
+         setCamSize({ w: 120, h: 90 });
+    }
+  }, []); // Run once on mount
+
+  // --- Dragging / Resizing Logic (pointer events: works for mouse, touch and pen) ---
+  const handleDragStart = (e: React.PointerEvent) => {
+    if (camHidden) return;
+    e.preventDefault();
+    setIsDragging(true);
+    setDragOffset({
+        x: e.clientX - camPos.x,
+        y: e.clientY - camPos.y
+    });
+  };
+
+  const handleResizeStart = (e: React.PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsResizing(true);
+  };
+
+  useEffect(() => {
+      if (!isDragging && !isResizing) return;
+
+      const handlePointerMove = (e: PointerEvent) => {
+          if (isDragging) {
+              // Keep at least part of the header on screen so the window can always be grabbed again
+              setCamPos({
+                  x: Math.min(Math.max(e.clientX - dragOffset.x, 40 - camSize.w), window.innerWidth - 40),
+                  y: Math.min(Math.max(e.clientY - dragOffset.y, 0), window.innerHeight - 24)
+              });
+          }
+          if (isResizing) {
+              setCamSize({
+                  w: Math.max(100, e.clientX - camPos.x),
+                  h: Math.max(75, e.clientY - camPos.y)
+              });
+          }
+      };
+      const handlePointerUp = () => {
+          setIsDragging(false);
+          setIsResizing(false);
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
+      return () => {
+          window.removeEventListener('pointermove', handlePointerMove);
+          window.removeEventListener('pointerup', handlePointerUp);
+          window.removeEventListener('pointercancel', handlePointerUp);
+      };
+  }, [isDragging, isResizing, dragOffset, camPos, camSize.w]);
+
+
+  return (
+    <div className={`w-full h-full flex flex-col items-center justify-center p-4 text-center pointer-events-none font-sans ${isRTL ? 'rtl' : 'ltr'}`} dir={isRTL ? 'rtl' : 'ltr'}>
+      {step === GameStep.PERMISSION && (
+        <div className="bg-slate-800/90 backdrop-blur-md p-6 md:p-10 rounded-2xl shadow-2xl border border-slate-600 w-full max-w-2xl pointer-events-auto relative mx-4 max-h-[90vh] overflow-y-auto">
+          
+          {/* Language Selector */}
+          <div className="absolute top-4 right-4 flex gap-2">
+            <button 
+                onClick={() => setLang('he')} 
+                className={`px-3 py-1 rounded border text-sm ${lang === 'he' ? 'bg-amber-500 text-white border-amber-400' : 'bg-slate-700 text-gray-300 border-slate-600'}`}
+            >
+                🇮🇱 HE
+            </button>
+            <button 
+                onClick={() => setLang('en')} 
+                className={`px-3 py-1 rounded border text-sm ${lang === 'en' ? 'bg-amber-500 text-white border-amber-400' : 'bg-slate-700 text-gray-300 border-slate-600'}`}
+            >
+                🇺🇸 EN
+            </button>
+          </div>
+
+          <h1 className="text-3xl md:text-5xl font-bold mb-4 mt-8 md:mt-2 text-amber-400 font-sans tracking-tight">{t.title}</h1>
+          <p className="text-lg md:text-2xl mb-2 text-gray-200">
+            {t.welcome}
+          </p>
+
+          {/* Mode Selector in Welcome Screen */}
+          <div className="my-6 bg-slate-700/50 p-4 rounded-xl border border-slate-600">
+              <p className="text-sm text-gray-400 mb-3 uppercase tracking-wider font-bold">{t.chooseMode}</p>
+              <div className="flex gap-4 justify-center">
+                  <button 
+                    onClick={() => setTrackingMode('hand')}
+                    className={`flex-1 py-3 px-4 rounded-xl border-2 transition-all flex flex-col items-center gap-2 ${trackingMode === 'hand' ? 'bg-amber-500/20 border-amber-500 text-amber-400' : 'bg-slate-800 border-slate-700 text-gray-500 hover:border-gray-500'}`}
+                  >
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11" />
+                      </svg>
+                      <span className="font-bold">{t.modeHand}</span>
+                  </button>
+                  <button 
+                    onClick={() => setTrackingMode('face')}
+                    className={`flex-1 py-3 px-4 rounded-xl border-2 transition-all flex flex-col items-center gap-2 ${trackingMode === 'face' ? 'bg-amber-500/20 border-amber-500 text-amber-400' : 'bg-slate-800 border-slate-700 text-gray-500 hover:border-gray-500'}`}
+                  >
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span className="font-bold">{t.modeFace}</span>
+                  </button>
+              </div>
+          </div>
+
+          <p className="text-sm md:text-xl mb-4 font-semibold text-blue-200 bg-blue-900/30 p-2 rounded-lg inline-block">
+            {welcomeSubToUse}
+          </p>
+
+          <div className={`flex flex-col gap-2 md:gap-4 text-base md:text-lg text-gray-300 mb-6 md:mb-8 ${isRTL ? 'text-right' : 'text-left'} bg-black/20 p-4 rounded-lg`}>
+            {stepsToUse.map((step, i) => (
+                <p key={i}>{step}</p>
+            ))}
+          </div>
+          <button
+            onClick={onStart}
+            className="w-full py-3 md:py-4 text-lg md:text-xl bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl transition-all transform hover:scale-105 shadow-[0_0_20px_rgba(245,158,11,0.4)]"
+          >
+            {t.startButton}
+          </button>
+        </div>
+      )}
+
+      {step === GameStep.PLAYING && (
+        <>
+            {/* Hand Lost Warning - Landscape optimized */}
+            {!isHandDetected && !isWon && (
+                <div className={`
+                    fixed z-50 pointer-events-none
+                    /* Default (Mobile Portrait) */
+                    inset-0 flex items-center justify-center
+                    
+                    /* Mobile Landscape: Bottom Center */
+                    landscape:inset-auto landscape:bottom-4 landscape:left-1/2 landscape:-translate-x-1/2
+                    
+                    /* Desktop (Restore Center) */
+                    md:inset-0 md:translate-x-0 md:flex md:items-center md:justify-center
+                `}>
+                    <div className={`
+                        bg-orange-600/90 text-white rounded-xl shadow-2xl border-2 border-orange-400 animate-pulse backdrop-blur-sm
+                        /* Default */
+                        px-8 py-4 max-w-md
+                        
+                        /* Mobile Landscape: Smaller and compact */
+                        landscape:px-4 landscape:py-2 landscape:max-w-sm landscape:border
+                        
+                        /* Desktop */
+                        md:px-8 md:py-4 md:max-w-md md:border-2
+                    `}>
+                        <div className={`
+                            flex flex-col items-center gap-2
+                            /* Mobile Landscape: Row to save vertical space */
+                            landscape:flex-row landscape:gap-3
+                            /* Desktop */
+                            md:flex-col md:gap-2
+                        `}>
+                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" 
+                                className="w-10 h-10 mb-1 landscape:w-6 landscape:h-6 landscape:mb-0 md:w-10 md:h-10 md:mb-1">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                            </svg>
+                            <span className="text-xl font-bold landscape:text-sm md:text-xl">{t.handLost}</span>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Bottom Left (Desktop) / Top Left (Mobile): Game Timer */}
+            {/* Added landscape optimization to ensure it doesn't float too high */}
+            {showTimer && (
+                <div className={`absolute bottom-28 md:bottom-4 landscape:bottom-4 left-4 pointer-events-auto z-40`}>
+                    <TimerDisplay startTime={gameStartTime} isWon={isWon} />
+                </div>
+            )}
+
+            {/* Camera Feed - Draggable & Resizable.
+                Always mounted (only visually hidden when minimized): the trackers stream into
+                #input_video, so unmounting it would leave a blank preview when restored. */}
+            <div
+                className={`absolute pointer-events-auto flex flex-col bg-black/80 rounded-lg border border-white/20 shadow-2xl overflow-hidden z-50 backdrop-blur-sm ${camHidden ? 'hidden' : ''}`}
+                style={{
+                    left: camPos.x,
+                    top: camPos.y,
+                    width: camSize.w,
+                    height: camSize.h
+                }}
+            >
+                {/* Header Bar */}
+                <div
+                    className="h-6 md:h-8 bg-slate-800/90 cursor-move flex items-center justify-between px-2 touch-none"
+                    onPointerDown={handleDragStart}
+                >
+                     <span className="text-[10px] md:text-xs text-gray-300 select-none">{t.cameraLabel} ({trackingMode === 'hand' ? t.modeHand : t.modeFace})</span>
+                     <button
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => setCamHidden(true)}
+                        className="text-gray-400 hover:text-white px-2 font-bold"
+                        aria-label="Minimize camera"
+                     >-</button>
+                </div>
+
+                {/* Video Content (mirrored so it behaves like a mirror) */}
+                <div className="relative flex-1 w-full bg-black overflow-hidden">
+                    <video
+                        id="input_video"
+                        className="absolute inset-0 w-full h-full object-cover opacity-60 transform scale-x-[-1]"
+                        playsInline
+                        muted
+                        autoPlay
+                    />
+                    <canvas
+                        id="output_canvas"
+                        className="absolute inset-0 w-full h-full object-cover transform scale-x-[-1]"
+                    />
+                </div>
+
+                {/* Resize Handle */}
+                <div
+                    className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize bg-amber-500/50 rounded-tl-lg hover:bg-amber-500 touch-none"
+                    onPointerDown={handleResizeStart}
+                />
+            </div>
+            {camHidden && (
+                // Minimized Camera Button
+                <button
+                    onClick={() => setCamHidden(false)}
+                    className={`absolute bottom-24 landscape:bottom-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-auto bg-slate-800/80 text-amber-400 p-2 rounded-lg border border-amber-500/30 shadow-lg text-xs hover:bg-slate-700 transition z-40`}
+                >
+                    {t.showCam}
+                </button>
+            )}
+
+            {/* Win Banner - Centered properly */}
+            {isWon && (
+            <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[60]">
+                <div className="animate-bounce">
+                    <div className="bg-amber-500/90 backdrop-blur-md px-10 py-6 rounded-full border-4 border-amber-200 text-white font-bold text-4xl md:text-6xl shadow-[0_0_80px_rgba(245,158,11,1.0)] text-center w-max mx-auto">
+                        {t.winMessage}
+                    </div>
+                </div>
+            </div>
+            )}
+
+            {/* SETTINGS BUTTON & QUICK TOGGLES */}
+            <div className={`absolute top-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-auto z-50 flex flex-col gap-2 items-center`}>
+                 {/* Main Settings Button */}
+                 <button 
+                    onClick={() => setIsSettingsOpen(!isSettingsOpen)}
+                    className="w-10 h-10 md:w-12 md:h-12 bg-slate-800/90 text-amber-400 rounded-full border border-amber-500/30 shadow-lg flex items-center justify-center hover:bg-slate-700 transition"
+                    title={t.settings}
+                 >
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 011.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.56.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.893.149c-.425.07-.765.383-.93.78-.165.398-.143.854.107 1.204l-.527-.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 01-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.397.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 01-.12-1.45l.527-.737c.25-.35.273-.806.108-1.204-.165-.397-.505-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.107-1.204l-.527-.738a1.125 1.125 0 01.12-1.45l.773-.773a1.125 1.125 0 011.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                 </button>
+                 
+                 {/* Quick Toggle Hand */}
+                 <button
+                    onClick={() => setTrackingMode('hand')}
+                    className={`w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center shadow-lg border transition-all ${trackingMode === 'hand' ? 'bg-amber-500 text-white border-amber-300 scale-110' : 'bg-slate-800/80 text-gray-400 border-slate-600 hover:bg-slate-700'}`}
+                    title={t.modeHand}
+                 >
+                    <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11" />
+                    </svg>
+                 </button>
+
+                 {/* Quick Toggle Face */}
+                 <button
+                    onClick={() => setTrackingMode('face')}
+                    className={`w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center shadow-lg border transition-all ${trackingMode === 'face' ? 'bg-amber-500 text-white border-amber-300 scale-110' : 'bg-slate-800/80 text-gray-400 border-slate-600 hover:bg-slate-700'}`}
+                    title={t.modeFace}
+                 >
+                    <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                 </button>
+            </div>
+
+            {/* Sidebar Container */}
+            <div 
+                className={`fixed top-0 bottom-0 ${isRTL ? 'left-0' : 'right-0'} w-72 bg-slate-900/95 border-l border-r border-white/10 shadow-2xl backdrop-blur-xl transform transition-transform duration-300 z-50 pointer-events-auto flex flex-col p-4 overflow-y-auto ${isSettingsOpen ? 'translate-x-0' : (isRTL ? '-translate-x-full' : 'translate-x-full')}`}
+            >
+                <div className="flex justify-between items-center mb-6 border-b border-white/10 pb-2">
+                    <h2 className="text-xl font-bold text-amber-400">{t.settings}</h2>
+                    <button onClick={() => setIsSettingsOpen(false)} className="text-gray-400 hover:text-white">✕</button>
+                </div>
+
+                <div className="flex flex-col gap-6">
+                    {/* Row 0: Tracking Mode */}
+                    <div className="flex flex-col gap-2 p-2 rounded-lg bg-blue-900/20 border border-blue-500/20">
+                         <span className="text-sm text-blue-300 font-bold text-start">{t.trackingMode}</span>
+                         <div className="flex gap-2">
+                            <button 
+                                onClick={() => setTrackingMode('hand')} 
+                                className={`flex-1 py-2 rounded text-sm font-bold transition-all ${trackingMode === 'hand' ? 'bg-blue-500 text-white shadow-lg' : 'bg-slate-700 text-gray-400'}`}
+                            >
+                                ✋ {t.modeHand}
+                            </button>
+                            <button 
+                                onClick={() => setTrackingMode('face')} 
+                                className={`flex-1 py-2 rounded text-sm font-bold transition-all ${trackingMode === 'face' ? 'bg-blue-500 text-white shadow-lg' : 'bg-slate-700 text-gray-400'}`}
+                            >
+                                👤 {t.modeFace}
+                            </button>
+                         </div>
+                    </div>
+
+                    {/* Row 1: Candle Count */}
+                    <div className="flex flex-col gap-2">
+                         <span className="text-sm text-gray-300 font-bold text-start">{t.candleCount}</span>
+                         <div className="flex items-center justify-between bg-black/40 p-2 rounded-lg">
+                            <button onClick={() => onUpdateCandleCount && onUpdateCandleCount(-1)} className="w-8 h-8 rounded-full bg-slate-700 text-white font-bold disabled:opacity-50" disabled={targetCandleCount! <= 1}>-</button>
+                            <span className="text-xl font-bold text-amber-400">{targetCandleCount}</span>
+                            <button onClick={() => onUpdateCandleCount && onUpdateCandleCount(1)} className="w-8 h-8 rounded-full bg-slate-700 text-white font-bold disabled:opacity-50" disabled={targetCandleCount! >= 8}>+</button>
+                         </div>
+                    </div>
+
+                    {/* Row 2: Timers */}
+                    <div className="flex flex-col gap-4">
+                        <div className="flex flex-col gap-1">
+                            <span className="text-xs text-gray-400 text-start">{t.lightingTime}</span>
+                            <div className="flex items-center justify-between bg-black/40 p-2 rounded-lg">
+                                <button onClick={() => onUpdateLightingDuration && onUpdateLightingDuration(-0.5)} className="px-2 bg-slate-800 rounded text-xs">-</button>
+                                <span className="text-sm font-bold text-yellow-300">{lightingDuration}s</span>
+                                <button onClick={() => onUpdateLightingDuration && onUpdateLightingDuration(0.5)} className="px-2 bg-slate-800 rounded text-xs">+</button>
+                            </div>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                            <span className="text-xs text-gray-400 text-start">{t.shamashTime}</span>
+                            <div className="flex items-center justify-between bg-black/40 p-2 rounded-lg">
+                                <button onClick={() => onUpdateShamashDuration && onUpdateShamashDuration(-1)} className="px-2 bg-slate-800 rounded text-xs">-</button>
+                                <span className="text-sm font-bold text-yellow-300">{shamashDuration}s</span>
+                                <button onClick={() => onUpdateShamashDuration && onUpdateShamashDuration(1)} className="px-2 bg-slate-800 rounded text-xs">+</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Row 3: Calibration */}
+                    {isDebug && (
+                        <div className="flex flex-col gap-3 border-t border-white/10 pt-4 mt-2 p-3 rounded-lg bg-gradient-to-r from-yellow-500/10 via-green-500/5 to-transparent">
+                            <span className="text-xs text-amber-500 font-bold uppercase tracking-wider text-start">{t.calibration}</span>
+                            
+                            {/* Toggle Hit Areas */}
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm text-gray-300">{t.hitAreas}</span>
+                                <input 
+                                    type="checkbox" 
+                                    checked={showHitAreas} 
+                                    onChange={(e) => setShowHitAreas && setShowHitAreas(e.target.checked)}
+                                    className="cursor-pointer w-4 h-4"
+                                />
+                            </div>
+                            
+                            {/* Face Height Sensitivity */}
+                             <div className="flex flex-col gap-1">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>{t.faceSensY}</span>
+                                    <span>{faceSensitivityY?.toFixed(1)}x</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="0.5" max="3.0" step="0.1"
+                                    value={faceSensitivityY || 1.0}
+                                    onChange={(e) => setFaceSensitivityY && setFaceSensitivityY(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                                />
+                            </div>
+                            
+                            {/* Opacity Control */}
+                            <div className="flex flex-col gap-1">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>{t.opacity}</span>
+                                    <span>{hitAreaOpacity?.toFixed(1)}</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="0" max="1" step="0.1"
+                                    value={hitAreaOpacity}
+                                    onChange={(e) => setHitAreaOpacity && setHitAreaOpacity(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                                />
+                            </div>
+                            
+                            {/* Hit Radius Control */}
+                             <div className="flex flex-col gap-1">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>{t.hitRadius}</span>
+                                    <span>{(hitAreaRadius || 0.4).toFixed(2)}</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="0.1" max="1.0" step="0.05"
+                                    value={hitAreaRadius}
+                                    onChange={(e) => setHitAreaRadius && setHitAreaRadius(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                                />
+                            </div>
+
+                            {/* Shamash Y Control */}
+                            <div className="flex flex-col gap-1">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>{t.shamashY}</span>
+                                    <span>{(shamashHitY || 1.8).toFixed(1)}</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="1.0" max="4.0" step="0.1"
+                                    value={shamashHitY}
+                                    onChange={(e) => setShamashHitY && setShamashHitY(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                                />
+                            </div>
+
+                             {/* Candle Hit Height Control */}
+                             <div className="flex flex-col gap-1">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>{t.candleHitY}</span>
+                                    <span>{(candleHitHeight || 0.9).toFixed(1)}</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="0.5" max="3.0" step="0.1"
+                                    value={candleHitHeight}
+                                    onChange={(e) => setCandleHitHeight && setCandleHitHeight(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                                />
+                            </div>
+                            
+                             {/* Dwell Y Control */}
+                            <div className="flex flex-col gap-1">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>{t.dwellY}</span>
+                                    <span>{(dwellHeight || 3.8).toFixed(1)}</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="2.0" max="5.0" step="0.1"
+                                    value={dwellHeight}
+                                    onChange={(e) => setDwellHeight && setDwellHeight(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                                />
+                            </div>
+
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* Instructions Container */}
+            <div className={`
+                absolute pointer-events-auto flex flex-col gap-2 md:gap-3 z-30
+                
+                /* Mobile Portrait: Bottom aligned, centered */
+                bottom-10 left-4 right-4 items-center w-[90%] mx-auto max-w-none
+                
+                /* Mobile Landscape: Bottom Right */
+                landscape:bottom-4 landscape:right-4 landscape:left-auto landscape:items-end landscape:w-auto landscape:max-w-[220px]
+                
+                /* Desktop: Top aligned, side specific (Restoring original logic) */
+                md:bottom-auto md:top-6 md:w-auto md:max-w-sm md:mx-0
+                md:landscape:bottom-auto md:landscape:top-6 md:landscape:w-auto md:landscape:max-w-sm
+                
+                ${isRTL
+                    ? 'md:right-6 md:left-auto md:items-end md:landscape:right-6 md:landscape:left-auto md:landscape:items-end'
+                    : 'md:left-6 md:right-auto md:items-start md:landscape:left-6 md:landscape:right-auto md:landscape:items-start'}
+            `}>
+                <div className="flex gap-2 mb-1 w-full md:w-auto justify-center md:justify-start landscape:justify-end md:landscape:justify-start">
+                    <button onClick={onReset} className="bg-red-500/80 hover:bg-red-600 text-white text-xs md:text-sm px-2 py-1 md:px-4 md:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">{t.resetBtn}</button>
+                    <button onClick={onToggleDebug} className={`text-xs md:text-sm px-2 py-1 md:px-4 md:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
+                </div>
+                <div className={`
+                    bg-black/60 p-3 md:p-5 rounded-xl text-white border border-white/20 shadow-lg backdrop-blur-md w-full
+                    text-xs md:text-lg
+                    landscape:text-[10px] landscape:p-2
+                    md:text-lg md:p-5
+                    ${isRTL ? 'text-right' : 'text-left'}
+                `}>
+                    <p className="font-bold text-amber-400 mb-1 md:mb-2 text-sm md:text-xl underline decoration-amber-500/50">{t.instructionsTitle}</p>
+                    <p>1. {instructionsBodyToUse[0]}</p>
+                    <p>2. {instructionsBodyToUse[1](lightingDuration)}</p>
+                    <p>3. {instructionsBodyToUse[2](targetCandleCount)}</p>
+                    <p>4. {instructionsBodyToUse[3](shamashDuration)}</p>
+                    <p className="mt-2 text-[10px] md:text-sm text-gray-400 italic">{t.hideHint}</p>
+                </div>
+            </div>
+            
+            {/* Credits Footer */}
+            <div className="absolute bottom-1 w-full text-center pointer-events-none pb-1 z-20">
+                 <p className="text-[10px] md:text-xs text-gray-500/50 font-light" dir="ltr">
+                 {t.credits}
+                 </p>
+            </div>
+        </>
+      )}
+    </div>
+  );
+};

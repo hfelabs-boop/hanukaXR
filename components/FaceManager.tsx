@@ -1,0 +1,148 @@
+import React, { useEffect, useRef } from 'react';
+import { useThree } from '@react-three/fiber';
+import { MathUtils } from 'three';
+import {
+  acquireVideoElement,
+  clearHandStore,
+  handStore, // Face mode feeds the same store so GameLogic works unchanged
+  mediapipeAssetUrl,
+  startCameraLoop,
+  syncCanvasToVideo,
+} from './tracking';
+
+declare global {
+  interface Window {
+    FaceMesh: any;
+    FACEMESH_TESSELATION: any;
+  }
+}
+
+interface FaceManagerProps {
+  debugMode: boolean;
+  onStatusChange?: (detected: boolean) => void;
+  sensitivityY?: number;
+}
+
+// Head movements are much smaller than hand movements, so they are amplified.
+const SENSITIVITY_X = 2.5;
+const BASE_SENSITIVITY_Y = 5.0;
+
+export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusChange, sensitivityY = 1.0 }) => {
+  const viewport = useThree((state) => state.viewport);
+
+  // Refs so slider / resize / debug changes do not restart the camera and model.
+  const viewportRef = useRef(viewport);
+  const debugRef = useRef(debugMode);
+  const sensitivityRef = useRef(sensitivityY);
+  const statusCallbackRef = useRef(onStatusChange);
+  viewportRef.current = viewport;
+  debugRef.current = debugMode;
+  sensitivityRef.current = sensitivityY;
+  statusCallbackRef.current = onStatusChange;
+
+  useEffect(() => {
+    let active = true;
+    let lastDetected: boolean | null = null;
+
+    const reportStatus = (detected: boolean) => {
+      if (detected !== lastDetected) {
+        lastDetected = detected;
+        statusCallbackRef.current?.(detected);
+      }
+    };
+
+    if (!window.FaceMesh) {
+      console.error('MediaPipe FaceMesh failed to load (check network access to cdn.jsdelivr.net).');
+      reportStatus(false);
+      return;
+    }
+
+    const { video, release } = acquireVideoElement();
+
+    const onResults = (results: any) => {
+      if (!active) return;
+
+      const isDetected = !!(results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0);
+      reportStatus(isDetected);
+
+      // --- 2D Debug Drawing ---
+      const canvas = document.getElementById('output_canvas') as HTMLCanvasElement | null;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        syncCanvasToVideo(canvas, video);
+        ctx.save();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (debugRef.current && results.multiFaceLandmarks) {
+          for (const landmarks of results.multiFaceLandmarks) {
+            window.drawConnectors?.(ctx, landmarks, window.FACEMESH_TESSELATION, { color: '#C0C0C070', lineWidth: 1 });
+            // Highlight the nose tip (the tracked point)
+            const nose = landmarks[4];
+            ctx.beginPath();
+            ctx.arc(nose.x * canvas.width, nose.y * canvas.height, 5, 0, 2 * Math.PI);
+            ctx.fillStyle = 'blue';
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // --- 3D Logic ---
+      if (!isDetected) {
+        clearHandStore();
+        return;
+      }
+
+      // Landmark 4 is the nose tip
+      const nose = results.multiFaceLandmarks[0][4];
+      const vp = viewportRef.current;
+      const sensitivityYTotal = BASE_SENSITIVITY_Y * sensitivityRef.current;
+
+      // X is inverted because the camera image is mirrored
+      const rawX = (0.5 - nose.x) * vp.width * SENSITIVITY_X;
+      const rawY = (0.5 - nose.y) * vp.height * sensitivityYTotal;
+
+      handStore.current = {
+        present: true,
+        x: MathUtils.clamp(rawX, -5, 5),
+        y: MathUtils.clamp(rawY, -1.0, 5.0),
+        z: 0.3, // Fixed depth plane
+        isPinching: true, // Always "holding" in head mode
+        pinchDistance: 0,
+        landmarks: [], // No skeleton; GameLogic keeps the candle upright
+      };
+    };
+
+    const faceMesh = new window.FaceMesh({
+      locateFile: (file: string) => mediapipeAssetUrl('face_mesh', file),
+    });
+    faceMesh.setOptions({
+      maxNumFaces: 1,
+      refineLandmarks: false, // Optimized for performance
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
+    faceMesh.onResults(onResults);
+
+    const stopCamera = startCameraLoop(
+      video,
+      async () => {
+        if (active) await faceMesh.send({ image: video });
+      },
+      () => reportStatus(false),
+    );
+
+    return () => {
+      active = false;
+      stopCamera();
+      try {
+        Promise.resolve(faceMesh.close()).catch(() => {});
+      } catch {
+        // ignore errors during teardown
+      }
+      clearHandStore();
+      release();
+    };
+  }, []);
+
+  return null;
+};

@@ -193,19 +193,21 @@ export const GameLogic: React.FC<GameLogicProps> = ({
             } 
             
             // B. Check Shamash Placement
-            // We use flameTipPos here as well because users tend to align the "active" part (flame/top) with the target.
-            // Using cursorPosition (center) forces the user to move the candle abnormally high.
+            // The BASE of the held Shamash must be put where the base of the Shamash holder is
+            // (the holder's opening is at world height shamashHitY).
             else {
+                // Base of the held candle: it hangs 0.4 below the cursor, rotated with the hand
+                const shamashBasePos = tempVec.set(0, -0.4, 0).applyQuaternion(cursorRef.current.quaternion).add(cursorPosition);
                 const shamashData = CANDLE_DATA.find(c => c.isShamash)!;
                 
                 // Calculate Euclidean distance in X/Y plane for Circular detection
                 const distXY = Math.sqrt(
-                    Math.pow(flameTipPos.x - shamashData.x, 2) + 
-                    Math.pow(flameTipPos.y - shamashHitY, 2)
+                    Math.pow(shamashBasePos.x - shamashData.x, 2) + 
+                    Math.pow(shamashBasePos.y - shamashHitY, 2)
                 );
                 
                 // Ignore Z (or check loosely)
-                const dz = Math.abs(flameTipPos.z - shamashData.z);
+                const dz = Math.abs(shamashBasePos.z - shamashData.z);
 
                 const isHit = 
                     distXY < SHAMASH_TOLERANCE_XY && // Circular check matches Sphere visual

@@ -42,6 +42,7 @@ const CANDLE_X = [-2.4, -1.8, -1.2, -0.6, 0.6, 1.2, 1.8, 2.4];
 const CANDLE_HIT_Y = 2.1; // App default candleHitHeight
 const SHAMASH_HIT_Y = 2.3; // App default shamashHitY
 const FLAME_TIP = 0.6; // flame tip offset above the held candle (upright)
+const BASE_OFFSET = -0.4; // base of the held candle relative to the pinch point
 
 // World position of the held candle -> normalized image coordinates (inverse of the trackers)
 const handToImage = (x, y) => ({ lx: 0.5 - x / (VP_W * 1.4), ly: 0.5 - y / (VP_H * 1.4) });
@@ -228,7 +229,7 @@ async function handGame(browser) {
   }
   check(!(await winBanner(page).isVisible()), 'not won before the Shamash is placed');
 
-  await set(0, SHAMASH_HIT_Y - FLAME_TIP, true);
+  await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);
   await winBanner(page).waitFor({ state: 'visible', timeout: 20000 });
   ok('Shamash placed -> "Happy Hanukkah!" shown');
   await page.waitForTimeout(800);
@@ -264,7 +265,7 @@ async function faceGame(browser) {
   for (let i = 0; i < 2; i++) {
     await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP), i + 1, `candle ${i + 1}/2`);
   }
-  await set(0, SHAMASH_HIT_Y - FLAME_TIP);
+  await set(0, SHAMASH_HIT_Y - BASE_OFFSET);
   await winBanner(page).waitFor({ state: 'visible', timeout: 20000 });
   ok('Shamash placed -> "Happy Hanukkah!" shown');
   await page.waitForTimeout(800);
@@ -285,7 +286,7 @@ async function allThemes(browser) {
     const set = (x, y, pinch) => page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImage(x, y), pinch });
     await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
     await page.waitForFunction(() => Number(document.body.dataset.litCandles) === 1, null, { timeout: 30000 });
-    await set(0, SHAMASH_HIT_Y - FLAME_TIP, true);
+    await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);
     await winBanner(page).waitFor({ state: 'visible', timeout: 30000 });
     await page.waitForTimeout(600);
     await shot(page, `4-theme-${theme}`);

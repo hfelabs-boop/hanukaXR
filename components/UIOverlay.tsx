@@ -306,7 +306,7 @@ const TimerDisplay: React.FC<{ startTime: number | null, isWon: boolean }> = ({ 
     }, [startTime, isWon]);
 
     return (
-        <div className="bg-black/80 border border-amber-500/50 rounded-lg px-4 py-2 text-center shadow-[0_0_15px_rgba(245,158,11,0.3)] backdrop-blur-md">
+        <div className="bg-black/80 border border-amber-500/50 rounded-lg px-4 py-2 text-center shadow-[0_0_15px_rgba(245,158,11,0.3)]">
             <span ref={spanRef} className="text-3xl md:text-4xl font-mono font-bold text-amber-500 tracking-wider">
                 00:00
             </span>
@@ -353,7 +353,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   const t = TRANSLATIONS[lang];
   const isRTL = lang === 'he';
   const isDonut = activity === 'donut';
-  const btn = 'inline-flex items-center gap-1 text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold';
+  const btn = 'inline-flex items-center gap-1 text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow transition font-bold';
   const stepsToUse = trackingMode === 'hand' ? t.stepsHand : t.stepsFace;
   const welcomeSubToUse = trackingMode === 'hand' ? t.welcomeSubHand : t.welcomeSubFace;
   const instructionsBodyToUse = trackingMode === 'hand' ? t.instructionsBodyHand : t.instructionsBodyFace;
@@ -473,7 +473,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   return (
     <div className={`w-full h-full flex flex-col items-center justify-center p-4 text-center pointer-events-none font-sans ${isRTL ? 'rtl' : 'ltr'}`} dir={isRTL ? 'rtl' : 'ltr'}>
       {step === GameStep.PERMISSION && (
-        <div className="bg-slate-800/90 backdrop-blur-md p-6 md:p-10 rounded-2xl shadow-2xl border border-slate-600 w-full max-w-2xl pointer-events-auto relative mx-4 max-h-[90vh] overflow-y-auto">
+        <div className="bg-slate-800/95 p-6 md:p-10 rounded-2xl shadow-2xl border border-slate-600 w-full max-w-2xl pointer-events-auto relative mx-4 max-h-[90vh] overflow-y-auto">
           
           {/* How does it work? */}
           <button
@@ -655,7 +655,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     md:inset-0 md:translate-x-0 md:flex md:items-center md:justify-center
                 `}>
                     <div className={`
-                        bg-orange-600/90 text-white rounded-xl shadow-2xl border-2 border-orange-400 animate-pulse backdrop-blur-sm
+                        bg-orange-600/90 text-white rounded-xl shadow-2xl border-2 border-orange-400 animate-pulse
                         /* Default */
                         px-8 py-4 max-w-md
                         
@@ -694,7 +694,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                 Always mounted (only visually hidden when minimized): the trackers stream into
                 #input_video, so unmounting it would leave a blank preview when restored. */}
             <div
-                className={`absolute pointer-events-auto flex flex-col bg-black/80 rounded-lg border border-white/20 shadow-2xl overflow-hidden z-50 backdrop-blur-sm ${camHidden ? 'hidden' : ''}`}
+                className={`absolute pointer-events-auto flex flex-col bg-black/80 rounded-lg border border-white/20 shadow-2xl overflow-hidden z-50 ${camHidden ? 'hidden' : ''}`}
                 style={{
                     left: camPos.x,
                     top: camPos.y,
@@ -750,8 +750,8 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             {/* Win Banner - Centered properly */}
             {isWon && (
             <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[60]">
-                <div className="animate-bounce">
-                    <div className="bg-amber-500/90 backdrop-blur-md px-10 py-6 rounded-full border-4 border-amber-200 text-white font-bold text-4xl md:text-6xl shadow-[0_0_80px_rgba(245,158,11,1.0)] text-center w-max mx-auto">
+                <div className="animate-bounce will-change-transform">
+                    <div className="bg-amber-500/90 px-10 py-6 rounded-full border-4 border-amber-200 text-white font-bold text-4xl md:text-6xl shadow-[0_0_80px_rgba(245,158,11,1.0)] text-center w-max mx-auto">
                         {isDonut ? t.donutWin : t.winMessage}
                     </div>
                 </div>
@@ -805,7 +805,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
             {/* Sidebar Container */}
             <div 
-                className={`fixed top-0 bottom-0 ${isRTL ? 'left-0' : 'right-0'} w-72 bg-slate-900/95 border-l border-r border-white/10 shadow-2xl backdrop-blur-xl transform transition-transform duration-300 z-50 pointer-events-auto flex flex-col p-4 overflow-y-auto ${isSettingsOpen ? 'translate-x-0' : (isRTL ? '-translate-x-full' : 'translate-x-full')}`}
+                className={`fixed top-0 bottom-0 ${isRTL ? 'left-0' : 'right-0'} w-72 bg-slate-900/95 border-l border-r border-white/10 shadow-2xl transform transition-transform duration-300 z-50 pointer-events-auto flex flex-col p-4 overflow-y-auto ${isSettingsOpen ? 'translate-x-0' : (isRTL ? '-translate-x-full' : 'translate-x-full')}`}
             >
                 <div className="flex justify-between items-center mb-6 border-b border-white/10 pb-2">
                     <h2 className="text-xl font-bold text-amber-400">{t.settings}</h2>
@@ -1014,7 +1014,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     same steps are shown on the welcome screen) */}
                 <div className={`
                     hidden md:block short:hidden
-                    bg-black/60 p-3 rounded-xl text-white border border-white/20 shadow-lg backdrop-blur-md w-full
+                    bg-black/75 p-3 rounded-xl text-white border border-white/20 shadow-lg w-full
                     text-sm 2xl:text-lg 2xl:p-5
                     ${isRTL ? 'text-right' : 'text-left'}
                 `}>
@@ -1036,7 +1036,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             {isStyleOpen && (
                 <div className="fixed inset-0 z-[70] pointer-events-auto" onClick={() => setIsStyleOpen(false)}>
                     <div
-                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl backdrop-blur-md p-4"
+                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl p-4"
                         onClick={(e) => e.stopPropagation()}
                         dir={isRTL ? 'rtl' : 'ltr'}
                     >

@@ -1,3 +1,4 @@
+import { Vector3 as ThreeVector3 } from 'three';
 import { HandData, Vector3 } from '../types';
 
 // MediaPipe solutions are loaded from the CDN in index.html; the runtime asset
@@ -56,6 +57,36 @@ export const setHandPose = (results: any, video: HTMLVideoElement) => {
     aspect: video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3,
   };
 };
+
+/**
+ * The smoothed pinch point, computed once per rendered frame and shared by everything that
+ * must stay glued to the player's fingers (the held Shamash and the 3D hand). Whichever
+ * component asks first in a frame updates it; later callers in the same frame get the same
+ * value, so the candle and the fingers can never drift apart.
+ */
+const pinch = { time: -1, has: false, pos: new ThreeVector3(), target: new ThreeVector3() };
+
+export const getSmoothedPinch = (time: number, delta: number): ThreeVector3 | null => {
+  const hand = handStore.current;
+  if (time !== pinch.time) {
+    pinch.time = time;
+    if (hand.present) {
+      pinch.target.set(hand.x, hand.y, hand.z);
+      // Frame-rate independent smoothing (0.3 per frame at 60 fps): steady but responsive
+      const k = 1 - Math.pow(0.7, Math.min(delta, 0.25) * 60);
+      if (pinch.has) pinch.pos.lerp(pinch.target, k);
+      else pinch.pos.copy(pinch.target);
+      pinch.has = true;
+    } else {
+      pinch.has = false;
+    }
+  }
+  return pinch.has ? pinch.pos : null;
+};
+
+/** Debug / test hook: positions of the held Shamash and the 3D hand's pinch point. */
+export const debugPositions: { cursor: number[] | null; handPinch: number[] | null } = { cursor: null, handPinch: null };
+if (typeof window !== 'undefined') (window as any).__hxrPositions = debugPositions;
 
 export const clearHandStore = () => {
   handPoseStore.current.present = false;

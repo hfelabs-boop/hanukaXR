@@ -1,8 +1,8 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Vector3, Quaternion, Group, MathUtils } from 'three';
+import { Vector3, Quaternion, Group, MathUtils, PointLight } from 'three';
 import { Html } from '@react-three/drei';
-import { handStore } from './tracking';
+import { debugPositions, getSmoothedPinch, handStore } from './tracking';
 import { CandleGeometry, CANDLE_DATA, Menorah } from './Menorah';
 import { Confetti } from './Confetti';
 import { SHAMASH_ID } from './layout';
@@ -40,6 +40,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
     dwellHeight = 3.8
 }) => {
   const cursorRef = useRef<Group>(null);
+  const cursorLightRef = useRef<PointLight>(null);
   const currentOpacity = useRef(0);
   
   // Game State
@@ -52,7 +53,6 @@ export const GameLogic: React.FC<GameLogicProps> = ({
   const hoverStartTime = useRef<number | null>(null);
   const lastDwellText = useRef<string | null>(null); // To throttle updates
   
-  const targetPos = useMemo(() => new Vector3(), []);
   const tempVec = useMemo(() => new Vector3(), []);
   const handDirection = useMemo(() => new Vector3(), []);
   const targetQuaternion = useMemo(() => new Quaternion(), []);
@@ -82,9 +82,17 @@ export const GameLogic: React.FC<GameLogicProps> = ({
     // 1. Handle Hand/Cursor Movement
     const hand = handStore.current;
     
+    // The held flame's light follows the candle and fades with it
+    const light = cursorLightRef.current;
+    if (light && cursorRef.current) {
+        light.position.copy(cursorRef.current.position).y += 0.6;
+        light.intensity = shamashAttached || !cursorRef.current.visible ? 0 : 0.5 * currentOpacity.current;
+    }
+
     // If the game is won (Shamash attached), hide the cursor completely
     if (shamashAttached) {
         if(cursorRef.current) cursorRef.current.visible = false;
+        debugPositions.cursor = null;
         return; 
     }
 
@@ -110,9 +118,6 @@ export const GameLogic: React.FC<GameLogicProps> = ({
                     child.material.depthTest = false;
                     child.material.depthWrite = false;
                 }
-                if (child.isLight) {
-                    child.intensity = 0.5 * currentOpacity.current;
-                }
              });
         }
 
@@ -120,11 +125,12 @@ export const GameLogic: React.FC<GameLogicProps> = ({
         // Frame-rate independent: equals the original 0.2 / 0.1 per frame at 60 fps, and
         // stays just as responsive on devices that render slower.
         const frames = Math.min(delta, 0.25) * 60;
-        const positionSmoothing = 1 - Math.pow(0.8, frames);
         const rotationSmoothing = 1 - Math.pow(0.9, frames);
-        if (hand.present) {
-            targetPos.set(hand.x, hand.y, hand.z);
-            cursorRef.current.position.lerp(targetPos, positionSmoothing);
+        // Shared with the 3D hand, so the Shamash sits exactly between thumb and index finger
+        const pinchPoint = getSmoothedPinch(state.clock.elapsedTime, delta);
+        if (hand.present && pinchPoint) {
+            cursorRef.current.position.copy(pinchPoint);
+            debugPositions.cursor = isGripping ? [pinchPoint.x, pinchPoint.y] : null;
 
             // --- ROTATION PHYSICS ---
             // Only perform rotation logic if we have hand landmarks (e.g. Hand Tracking Mode)
@@ -292,7 +298,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
       {/* Floating 3D Text */}
       {dwellText && !shamashAttached && (
          <Html position={[0, dwellHeight, 0]} center zIndexRange={[100, 0]} style={{ pointerEvents: 'none', transform: 'translate3d(0,0,0)' }}>
-            <div className="flex items-center justify-center w-24 h-24 rounded-full bg-black/60 border-4 border-amber-500 shadow-[0_0_20px_rgba(255,160,0,0.8)] backdrop-blur-sm">
+            <div className="flex items-center justify-center w-24 h-24 rounded-full bg-black/75 border-4 border-amber-500 shadow-[0_0_20px_rgba(255,160,0,0.8)]">
                  <span className="text-amber-400 font-bold text-5xl font-mono drop-shadow-[0_2px_2px_rgba(0,0,0,1)]">
                     {dwellText}
                  </span>
@@ -304,11 +310,14 @@ export const GameLogic: React.FC<GameLogicProps> = ({
       <group ref={cursorRef} visible={false}>
            {/* The candle in the player's hand IS the Shamash */}
            <CandleGeometry position={[0, -0.4, 0]} lit={true} style={heldCandleStyle} />
-           <pointLight intensity={0.5} distance={2} color="#ffaa00" />
       </group>
+      {/* Glow of the held flame. Kept OUTSIDE the cursor group and never hidden (only dimmed to
+          0): removing a light changes the scene's light count, which makes three.js recompile
+          every material - a visible stutter (e.g. at the moment the Shamash is placed). */}
+      <pointLight ref={cursorLightRef} intensity={0} distance={2} color="#ffaa00" />
 
-      {/* Win Effect */}
-      {shamashAttached && <Confetti />}
+      {/* Win Effect - always mounted (and so compiled up front) to avoid a hitch at the win */}
+      <Confetti active={shamashAttached} />
     </>
   );
 };

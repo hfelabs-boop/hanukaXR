@@ -1,7 +1,7 @@
 import React, { useRef, memo } from 'react';
 import { Cylinder, MeshDistortMaterial } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { Mesh, Vector3, AdditiveBlending, DoubleSide } from 'three';
+import { Mesh, PointLight, Vector3, AdditiveBlending, DoubleSide } from 'three';
 import { CANDLE_DATA, SHAMASH_ID, slotHolderY } from './layout';
 import { CandleStyle, MenorahTheme, candleStyleFor, DEFAULT_THEME } from './themes';
 import { useQuality } from './quality';
@@ -14,7 +14,6 @@ export { CANDLE_DATA };
 const CLASSIC_STYLE = candleStyleFor('classic', 0);
 
 export const Flame: React.FC<{ opacity?: number; style?: CandleStyle }> = ({ opacity = 1, style = CLASSIC_STYLE }) => {
-  const quality = useQuality();
   const meshRef = useRef<Mesh>(null);
   const worldPos = useRef(new Vector3());
   const prevWorldPos = useRef(new Vector3());
@@ -58,10 +57,6 @@ export const Flame: React.FC<{ opacity?: number; style?: CandleStyle }> = ({ opa
             transparent={opacity < 1}
             opacity={opacity}
         />
-        {/* Per-flame lights are the most expensive part of the scene; skipped on weak devices */}
-        {quality === 'high' && (
-          <pointLight distance={2} intensity={3 * opacity} color={style.light} decay={2} />
-        )}
         </mesh>
         <mesh position={[0, -0.05, 0]}>
             <sphereGeometry args={[0.06, 12, 12]} />
@@ -108,15 +103,51 @@ export const CandleGeometry: React.FC<CandleGeometryProps> = ({ position = [0, 0
 };
 
 /**
+ * Candlelight with a FIXED number of lights. Adding a light per flame would change the
+ * scene's light count each time a candle is lit, which makes three.js recompile every
+ * material - a visible stutter. Instead three lights are always present and their brightness
+ * follows how many candles burn on each side.
+ */
+const FixedCandleLights: React.FC<{ litCandleIds: number[]; shamashAttached: boolean; color: string }> = ({ litCandleIds, shamashAttached, color }) => {
+  const left = useRef<PointLight>(null);
+  const right = useRef<PointLight>(null);
+  const center = useRef<PointLight>(null);
+  const litLeft = litCandleIds.filter((id) => id <= 3).length;
+  const litRight = litCandleIds.filter((id) => id >= 4 && id <= 7).length;
+
+  useFrame((state) => {
+    const t = state.clock.getElapsedTime();
+    const flicker = (phase: number) => 0.9 + 0.07 * Math.sin(t * 11 + phase) + 0.05 * Math.sin(t * 23.7 + phase * 2.3);
+    if (left.current) left.current.intensity = litLeft * 2.4 * flicker(0);
+    if (right.current) right.current.intensity = litRight * 2.4 * flicker(2.1);
+    if (center.current) center.current.intensity = (shamashAttached ? 3 : 0) * flicker(4.2);
+  });
+
+  return (
+    <>
+      <pointLight ref={left} position={[-1.5, 3.4, 0.9]} color={color} intensity={0} distance={7} decay={2} />
+      <pointLight ref={right} position={[1.5, 3.4, 0.9]} color={color} intensity={0} distance={7} decay={2} />
+      <pointLight ref={center} position={[0, 4.2, 0.7]} color={color} intensity={0} distance={7} decay={2} />
+    </>
+  );
+};
+
+/**
  * Pulsing marker on the empty Shamash holder. Shown once every candle is lit, to point the
  * player at the place where the Shamash they are holding has to be put down.
  */
-const ShamashTargetMarker: React.FC = () => {
+const ShamashTargetMarker: React.FC<{ active: boolean }> = ({ active }) => {
   const ringRef = useRef<Mesh>(null);
   const haloRef = useRef<Mesh>(null);
 
   useFrame((state) => {
     const pulse = 0.5 + 0.5 * Math.sin(state.clock.getElapsedTime() * 4);
+    // Always mounted (compiled up front, no hitch when it appears); hidden by zero opacity
+    if (!active) {
+      if (ringRef.current) (ringRef.current.material as any).opacity = 0;
+      if (haloRef.current) (haloRef.current.material as any).opacity = 0;
+      return;
+    }
     if (ringRef.current) {
       ringRef.current.scale.setScalar(1 + pulse * 0.25);
       (ringRef.current.material as any).opacity = 0.55 + pulse * 0.45;
@@ -167,6 +198,10 @@ export const Menorah: React.FC<MenorahProps> = memo(({
     <group>
       {/* Style-specific body: base, stem, arms, decorations */}
       <Structure litCandleIds={litCandleIds} shamashAttached={shamashAttached} />
+      {/* Candlelight (the realistic style has its own) */}
+      {theme !== 'realistic' && (
+        <FixedCandleLights litCandleIds={litCandleIds} shamashAttached={shamashAttached} color={candleStyleFor(theme, 0).light} />
+      )}
 
       {/* Holders & Candles - identical positions in every style */}
       {CANDLE_DATA.map((c) => {
@@ -179,7 +214,7 @@ export const Menorah: React.FC<MenorahProps> = memo(({
           <group key={c.id} position={[c.x, slotHolderY(c), c.z]}>
               <Holder slot={c} lit={showCandle && lit}>
                 {showCandle && <CandleGeometry lit={lit} style={candleStyleFor(theme, c.id)} />}
-                {isShamash && highlightShamashSpot && !shamashAttached && <ShamashTargetMarker />}
+                {isShamash && <ShamashTargetMarker active={highlightShamashSpot && !shamashAttached} />}
               </Holder>
           </group>
         );

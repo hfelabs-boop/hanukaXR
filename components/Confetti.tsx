@@ -5,7 +5,7 @@ import { InstancedMesh, Object3D, Color, DoubleSide } from 'three';
 const COUNT = 200;
 const COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff'];
 
-export const Confetti: React.FC = () => {
+export const Confetti: React.FC<{ active?: boolean }> = ({ active = true }) => {
   const meshRef = useRef<InstancedMesh>(null);
   const dummy = useMemo(() => new Object3D(), []);
 
@@ -36,9 +36,30 @@ export const Confetti: React.FC = () => {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }, [particles]);
 
+  // Restart the burst every time it becomes active
+  const started = useRef(false);
+  useLayoutEffect(() => {
+    if (!active) {
+      started.current = false;
+      return;
+    }
+    if (started.current) return;
+    started.current = true;
+    particles.forEach((p) => {
+      p.position = [0, 2, 0];
+      p.velocity = [(Math.random() - 0.5) * 10, Math.random() * 10, (Math.random() - 0.5) * 5];
+    });
+  }, [active, particles]);
+
   useFrame((_state, delta) => {
     const mesh = meshRef.current;
     if (!mesh) return;
+    if (!active) {
+      // Mounted but empty: the shader is compiled at load time, not at the moment of the win
+      if (mesh.count !== 0) mesh.count = 0;
+      return;
+    }
+    if (mesh.count !== COUNT) mesh.count = COUNT;
     // Clamp delta so a backgrounded tab doesn't launch particles into space on return
     const dt = Math.min(delta, 0.1);
 

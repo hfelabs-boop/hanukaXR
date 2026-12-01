@@ -272,7 +272,7 @@ export const HowItWorks: React.FC<HowItWorksProps> = ({ lang, onClose }) => {
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-3 md:p-6 bg-black/70 backdrop-blur-sm pointer-events-auto"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-3 md:p-6 bg-black/70 pointer-events-auto"
       onClick={onClose}
       dir={isRTL ? 'rtl' : 'ltr'}
     >

@@ -12,7 +12,7 @@ export const RotatePrompt: React.FC<{ lang: 'he' | 'en' }> = ({ lang }) => {
 
   return (
     <div
-      className="rotate-prompt fixed inset-0 z-[90] flex-col items-center justify-center gap-6 p-8 text-center bg-[#050510]/95 backdrop-blur-md pointer-events-auto"
+      className="rotate-prompt fixed inset-0 z-[90] flex-col items-center justify-center gap-6 p-8 text-center bg-[#050510]/95 pointer-events-auto"
       dir={he ? 'rtl' : 'ltr'}
       role="dialog"
       aria-live="polite"

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Billboard, ContactShadows, MeshReflectorMaterial } from '@react-three/drei';
 import {
@@ -363,7 +363,9 @@ const CandleLights: React.FC<{ litCandleIds: number[]; shamashAttached: boolean 
 
 const TABLE_RADIUS = 5.2;
 
-const Table: React.FC = () => {
+// Memoized: drei's ContactShadows re-renders its whole shadow pass every time it re-renders,
+// so the table must not re-render when candles are lit (that caused a hitch on each candle).
+export const Table: React.FC = memo(() => {
   const quality = useQuality();
   return (
     <group>
@@ -406,7 +408,7 @@ const Table: React.FC = () => {
       />
     </group>
   );
-};
+});
 
 // ------------------------------------ structure -----------------------------------------
 

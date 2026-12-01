@@ -1,34 +1,48 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
-import {
-  AudioContext as ThreeAudioContext,
-  CanvasTexture,
-  DoubleSide,
-  Group,
-  MathUtils,
-  Matrix4,
-  Mesh,
-  SRGBColorSpace,
-  Vector3,
-  Vector4,
-} from 'three';
+import { AudioContext as ThreeAudioContext, Group, MathUtils, Mesh, Vector3 } from 'three';
 import { donutStore } from './DonutTracker';
 import { Confetti } from './Confetti';
 import { playAreaFor } from './layout';
+import { Table } from './RealisticMenorah';
+import { useQuality } from './quality';
+import { Bite, Crumbs, JamFlow, JamFlowSpec, MAX_BITES, PLATE_TOP, Plate, Sufganiyah } from './SufganiyahModel';
 
 // =========================================================================================
-// Sufganiyah game: the doughnut floats in front of the player (it can be turned around with
-// the mouse or a finger); every "chew" (mouth open -> closed) takes a bite. Bites are carved
-// out of the model in the fragment shader, so no geometry has to be rebuilt.
+// Sufganiyah game: a sufganiyah sits on a plate in front of the player (the view can be
+// turned with the mouse or a finger). The head aims a ring at it; every "chew" (mouth open
+// -> closed) takes a bite where the ring points. Bites that reach the jam core make the jam
+// ooze out, run down the side and drip onto the plate.
 // =========================================================================================
 
-// The player aims with the head and bites wherever the aim ring is, so bites are free-form:
-// up to MAX_BITES spheres are carved out, and the doughnut is finished once most of it is gone.
-const MAX_BITES = 24;
-const BITE_RADIUS = 0.52; // in doughnut-local units (the doughnut's radius is 1)
+const BITE_RADIUS = 0.5; // doughnut-local units (its radius is 1)
 const FINISHED_FRACTION = 0.85;
-const HEIGHT = 0.62; // the doughnut is a sphere flattened to this height
+
+// Mouth-open ratio (lip gap / mouth width) thresholds: open wide, then close to bite
+const MOUTH_OPEN = 0.32;
+const MOUTH_CLOSED = 0.14;
+
+// Doughnut outline [height, radius], matching the model's lathe profile
+const OUTLINE: [number, number][] = [
+  [-0.56, 0], [-0.55, 0.35], [-0.51, 0.62], [-0.42, 0.82], [-0.28, 0.94], [-0.12, 0.995],
+  [0, 1], [0.1, 0.99], [0.24, 0.95], [0.38, 0.86], [0.52, 0.7], [0.61, 0.48], [0.655, 0.24], [0.665, 0],
+];
+const radiusAt = (y: number) => {
+  if (y <= OUTLINE[0][0] || y >= OUTLINE[OUTLINE.length - 1][0]) return 0;
+  for (let i = 1; i < OUTLINE.length; i++) {
+    const [y1, r1] = OUTLINE[i];
+    if (y <= y1) {
+      const [y0, r0] = OUTLINE[i - 1];
+      return r0 + ((y - y0) / (y1 - y0)) * (r1 - r0);
+    }
+  }
+  return 0;
+};
+const insideDonut = (x: number, y: number, z: number) => Math.hypot(x, z) <= radiusAt(y);
+
+const insideAnyBite = (x: number, y: number, z: number, bites: Bite[]) =>
+  bites.some(([bx, by, bz, r]) => (x - bx) ** 2 + (y - by) ** 2 + (z - bz) ** 2 < r * r);
 
 // Points spread through the doughnut, used to measure how much of it has been eaten
 const VOLUME_SAMPLES: [number, number, number][] = (() => {
@@ -36,181 +50,72 @@ const VOLUME_SAMPLES: [number, number, number][] = (() => {
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
   while (pts.length < 500) {
-    const x = rand(), y = rand(), z = rand();
-    if (x * x + y * y + z * z <= 1) pts.push([x, y * HEIGHT, z]);
+    const x = rand(), y = rand() * 0.7, z = rand();
+    if (insideDonut(x, y, z)) pts.push([x, y, z]);
   }
   return pts;
 })();
 
-const insideAnyBite = (x: number, y: number, z: number, bites: Bite[]) =>
-  bites.some(([bx, by, bz, r]) => (x - bx) ** 2 + (y - by) ** 2 + (z - bz) ** 2 < r * r);
-
 const eatenFraction = (bites: Bite[]) =>
   VOLUME_SAMPLES.filter(([x, y, z]) => insideAnyBite(x, y, z, bites)).length / VOLUME_SAMPLES.length;
 
-// Mouth-open ratio (lip gap / mouth width) thresholds: open wide, then close to bite
-const MOUTH_OPEN = 0.32;
-const MOUTH_CLOSED = 0.14;
+/** Does this bite reach the jam core (an ellipsoid in the middle)? */
+const reachesJam = ([x, y, z, r]: Bite) => Math.hypot(x, y * 1.9, z) < 0.5 + r * 0.9;
 
-// ----------------------------------- doughnut model -------------------------------------
+// --------------------------------------- scene layout ------------------------------------
 
-/** Fried dough: golden top and bottom, pale band around the middle, powdered sugar on top. */
-const createDoughTexture = () => {
-  const w = 512;
-  const h = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  // Canvas top = top of the doughnut
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0.0, '#c98233');
-  g.addColorStop(0.36, '#c47a2c');
-  g.addColorStop(0.47, '#f3dfa8');
-  g.addColorStop(0.58, '#f0d79a');
-  g.addColorStop(0.68, '#c98233');
-  g.addColorStop(1.0, '#a8611f');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  // Powdered sugar: dense at the very top, thinning out towards the pale band
-  const sugar = ctx.createLinearGradient(0, 0, 0, h * 0.45);
-  sugar.addColorStop(0, 'rgba(255,255,255,0.75)');
-  sugar.addColorStop(0.6, 'rgba(255,255,255,0.35)');
-  sugar.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sugar;
-  ctx.fillRect(0, 0, w, h * 0.45);
-  for (let i = 0; i < 2600; i++) {
-    const y = Math.pow(Math.random(), 1.6) * h * 0.47;
-    ctx.fillStyle = `rgba(255,255,255,${0.25 + Math.random() * 0.5})`;
-    ctx.beginPath();
-    ctx.arc(Math.random() * w, y, 0.6 + Math.random() * 1.6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new CanvasTexture(canvas);
-  tex.colorSpace = SRGBColorSpace;
-  return tex;
-};
+const DONUT_SCALE = 1.25;
+const TABLE_Y = 0.45;
+const PLATE_Y = TABLE_Y; // the plate stands on the table
+const PLATE_SURFACE = PLATE_Y + PLATE_TOP;
+const DONUT_POSITION: [number, number, number] = [0, PLATE_SURFACE + 0.56 * DONUT_SCALE, 0];
+const DONUT_ROTATION: [number, number, number] = [0, 0.5, 0];
+const AIM_DISTANCE = 1.6; // the aim ring floats this far in front of the doughnut, towards the viewer
 
-let doughTexture: CanvasTexture | null = null;
-const getDoughTexture = () => (doughTexture ??= createDoughTexture());
-
-interface BiteUniforms {
-  uBites: { value: Vector4[] };
-  uBiteCount: { value: number };
-  uDonutInv: { value: Matrix4 };
-}
-
-/** Patches a standard material so fragments inside any bite sphere are discarded. */
-const applyBiteShader = (shader: any, uniforms: BiteUniforms, showInterior: boolean) => {
-  shader.uniforms.uBites = uniforms.uBites;
-  shader.uniforms.uBiteCount = uniforms.uBiteCount;
-  shader.uniforms.uDonutInv = uniforms.uDonutInv;
-
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nuniform mat4 uDonutInv;\nvarying vec3 vBitePos;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBitePos = (uDonutInv * modelMatrix * vec4(transformed, 1.0)).xyz;');
-
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\nuniform vec4 uBites[${MAX_BITES}];\nuniform int uBiteCount;\nvarying vec3 vBitePos;`)
-    .replace(
-      '#include <clipping_planes_fragment>',
-      `#include <clipping_planes_fragment>
-      for (int i = 0; i < ${MAX_BITES}; i++) {
-        if (i >= uBiteCount) break;
-        if (distance(vBitePos, uBites[i].xyz) < uBites[i].w) discard;
-      }`,
-    );
-
-  if (showInterior) {
-    // Inside of the doughnut (seen through the bites): soft dough with jam in the middle
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-      if (!gl_FrontFacing) {
-        float core = 1.0 - smoothstep(0.25, 0.6, length(vBitePos * vec3(1.0, 1.7, 1.0)));
-        diffuseColor.rgb = mix(vec3(0.80, 0.62, 0.30), vec3(0.45, 0.01, 0.05), core);
-      }`,
-    );
-  }
-};
-
-/** One bite: [x, y, z, radius] in doughnut-local space */
-export type Bite = [number, number, number, number];
-const NO_BITES: Bite[] = [];
-
-export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites = NO_BITES }) => {
-  const groupRef = useRef<Group>(null);
-  const uniforms = useMemo<BiteUniforms>(
-    () => ({
-      uBites: { value: Array.from({ length: MAX_BITES }, () => new Vector4()) },
-      uBiteCount: { value: 0 },
-      uDonutInv: { value: new Matrix4() },
-    }),
-    [],
-  );
-  const count = Math.min(bites.length, MAX_BITES);
-  for (let i = 0; i < count; i++) uniforms.uBites.value[i].set(...bites[i]);
-  uniforms.uBiteCount.value = count;
-
-  useFrame(() => {
-    if (!groupRef.current) return;
-    groupRef.current.updateWorldMatrix(true, false);
-    uniforms.uDonutInv.value.copy(groupRef.current.matrixWorld).invert();
-  });
-
+/** Table, plate and lights shared by the game and the welcome-screen preview. */
+const Setting: React.FC = memo(() => {
+  const quality = useQuality();
   return (
-    <group ref={groupRef}>
-      {/* Dough */}
-      <mesh scale={[1, HEIGHT, 1]} castShadow>
-        <sphereGeometry args={[1, 56, 36]} />
-        <meshStandardMaterial
-          map={getDoughTexture()}
-          roughness={0.85}
-          metalness={0}
-          envMapIntensity={0.35}
-          side={DoubleSide}
-          onBeforeCompile={(shader) => applyBiteShader(shader, uniforms, true)}
-          customProgramCacheKey={() => 'sufganiyah-dough'}
-        />
-      </mesh>
-      {/* Jam filling: hidden inside until a bite exposes it */}
-      <mesh scale={[1, 0.5, 1]}>
-        <sphereGeometry args={[0.5, 28, 18]} />
-        <meshStandardMaterial
-          color="#8f0d24"
-          roughness={0.2}
-          metalness={0.05}
-          side={DoubleSide}
-          onBeforeCompile={(shader) => applyBiteShader(shader, uniforms, false)}
-          customProgramCacheKey={() => 'sufganiyah-jam'}
-        />
-      </mesh>
-      {/* Jam on top */}
-      <mesh position={[0, 0.6, 0]} scale={[1, 0.5, 1]}>
-        <sphereGeometry args={[0.23, 24, 16]} />
-        <meshStandardMaterial
-          color="#b3122e"
-          roughness={0.12}
-          metalness={0.1}
-          envMapIntensity={1.4}
-          onBeforeCompile={(shader) => applyBiteShader(shader, uniforms, false)}
-          customProgramCacheKey={() => 'sufganiyah-jam'}
-        />
-      </mesh>
-    </group>
+    <>
+      <ambientLight intensity={0.12} />
+      {/* Warm key light from the upper left, soft fill from the right, cool rim from behind */}
+      <directionalLight
+        position={[-3, 6, 4]}
+        intensity={1.25}
+        color="#fff1dc"
+        castShadow={quality === 'high'}
+        shadow-mapSize={[1024, 1024]}
+        shadow-bias={-0.0004}
+        shadow-camera-left={-3}
+        shadow-camera-right={3}
+        shadow-camera-top={3}
+        shadow-camera-bottom={-3}
+      />
+      <directionalLight position={[4, 2.5, 3]} intensity={0.45} color="#ffe6c8" />
+      <directionalLight position={[0, 3, -5]} intensity={0.8} color="#cfe0ff" />
+      <group position={[0, TABLE_Y, 0]}>
+        <Table />
+      </group>
+      <group position={[0, PLATE_Y, 0]}>
+        <Plate />
+      </group>
+    </>
   );
-};
+});
 
-/** Slowly turning doughnut shown before the game starts. */
+/** Slowly turning sufganiyah shown before the game starts. */
 export const DonutPreview: React.FC = () => {
   const ref = useRef<Group>(null);
   useFrame((_s, delta) => {
-    if (ref.current) ref.current.rotation.y += delta * 0.6;
+    if (ref.current) ref.current.rotation.y += delta * 0.35;
   });
   return (
-    <group ref={ref} position={[0, 1.1, 0]} rotation={[0.35, 0, 0]} scale={1.5}>
-      <Sufganiyah />
-    </group>
+    <>
+      <Setting />
+      <group ref={ref} position={DONUT_POSITION} rotation={DONUT_ROTATION} scale={DONUT_SCALE}>
+        <Sufganiyah />
+      </group>
+    </>
   );
 };
 
@@ -246,20 +151,18 @@ interface DonutGameProps {
   onProgress?: (percent: number) => void;
 }
 
-const DONUT_POSITION: [number, number, number] = [0, 1.25, 0];
-const DONUT_SCALE = 1.25;
-const AIM_DISTANCE = 1.5; // the aim ring floats this far in front of the doughnut, towards the viewer
-
 export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   const size = useThree((state) => state.size);
   const donutRef = useRef<Group>(null);
   const aimRef = useRef<Group>(null);
   const ringRef = useRef<Mesh>(null);
   const [biteList, setBiteList] = useState<Bite[]>([]);
+  const [jamFlows, setJamFlows] = useState<JamFlowSpec[]>([]);
+  const [crumbBursts, setCrumbBursts] = useState<{ id: number; origin: Vector3 }[]>([]);
   const biteListRef = useRef<Bite[]>([]);
   const armed = useRef(false); // mouth has been opened wide
   const lastBiteTime = useRef(0);
-  const squash = useRef(0);
+  const wobble = useRef(0);
   const doneRef = useRef(false);
   const v = useMemo(
     () => ({
@@ -279,12 +182,64 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   useEffect(() => {
     document.body.dataset.bites = String(biteList.length);
     document.body.dataset.eaten = String(percent);
+    document.body.dataset.jamFlows = String(jamFlows.length);
     onProgress?.(percent);
-  }, [biteList, percent, onProgress]);
+  }, [biteList, percent, jamFlows, onProgress]);
 
   useEffect(() => {
     if (finished) onWin?.();
   }, [finished, onWin]);
+
+  /**
+   * Jam oozing out of a bite, in world space: from where the cut meets the jam core, down
+   * over the cut face, out over the bite's lower lip, and down the outside of the doughnut.
+   */
+  const makeJamFlow = (bite: Bite, donut: Group, id: number): JamFlowSpec => {
+    const [bx, by, bz, r] = bite;
+    const c = new Vector3(bx, by, bz);
+    // Horizontal direction in which the bite opens to the outside
+    const out = new Vector3(bx, 0, bz);
+    if (out.lengthSq() < 0.0025) out.set(0, 0, 1);
+    out.normalize();
+    const side = new Vector3(-out.z, 0, out.x);
+    const wiggle = (Math.random() - 0.5) * 0.1;
+
+    const local: Vector3[] = [];
+    // 1. Over the cut face: on the bite sphere, from the point facing the core, swinging
+    //    down and outwards until it leaves the doughnut (the lower lip)
+    const toCore = c.clone().multiplyScalar(-1);
+    if (toCore.lengthSq() < 1e-4) toCore.set(0, 0, -1);
+    toCore.normalize();
+    const downOut = out.clone().multiplyScalar(0.6).add(new Vector3(0, -1, 0)).normalize();
+    let lipY = by - r * 0.6;
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14;
+      const w = toCore.clone().lerp(downOut, t).normalize();
+      const q = c.clone().addScaledVector(w, r * 0.97);
+      const inside = Math.hypot(q.x, q.z) <= radiusAt(q.y);
+      if (!inside) {
+        if (i > 0) lipY = local[local.length - 1].y;
+        break;
+      }
+      local.push(q);
+      lipY = q.y;
+    }
+    // 2. Down the outside, from the lip to just below the widest point
+    const endY = Math.min(-0.24, lipY - 0.12);
+    const steps = 7;
+    for (let i = 1; i <= steps; i++) {
+      const y = lipY + (endY - lipY) * (i / steps);
+      const rr = radiusAt(y) * 1.012 + 0.035;
+      const w = Math.sin(i * 0.9) * wiggle * (i / steps);
+      local.push(out.clone().multiplyScalar(rr).addScaledVector(side, w).setY(y));
+    }
+    // 3. The bead at the end hangs just off the bulge, so the drop falls clear of the doughnut
+    const outR = radiusAt(endY) + 0.1;
+    local.push(out.clone().multiplyScalar(outR).setY(endY - 0.07));
+
+    const path = local.map((q) => donut.localToWorld(q.clone()));
+    return { id, path, plateY: PLATE_SURFACE, delay: 0.15 };
+  };
 
   useFrame((state, delta) => {
     const { mouth } = donutStore.current;
@@ -296,14 +251,10 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
       return;
     }
 
-    // The sufganiyah floats in the middle and bobs gently; the player can orbit around it
-    // with the mouse or a finger (OrbitControls in GameScene)
-    donut.position.y = DONUT_POSITION[1] + Math.sin(now * 1.3) * 0.05;
-
-    // Little squash-and-stretch after every bite
-    squash.current = Math.max(0, squash.current - delta * 4);
-    const s = DONUT_SCALE * (1 - 0.12 * Math.sin(squash.current * Math.PI));
-    donut.scale.set(2 * DONUT_SCALE - s, s, 2 * DONUT_SCALE - s);
+    // A little wobble on the plate after every bite
+    wobble.current = Math.max(0, wobble.current - delta * 3);
+    donut.rotation.z = Math.sin(now * 28) * 0.025 * wobble.current;
+    donut.rotation.x = Math.cos(now * 23) * 0.02 * wobble.current;
 
     // --- Aim ring: follows the head (mirrored, amplified so small head movements are enough)
     aim.visible = mouth.present;
@@ -317,8 +268,8 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
     const k = 1 - Math.pow(0.7, Math.min(delta, 0.25) * 60);
     v.ax += (targetX - v.ax) * k;
     v.ay += (targetY - v.ay) * k;
-    // Offsets are applied along the camera's right / up axes, so the ring moves the same way
-    // on screen however the player has turned the view
+    // Offsets along the camera's right / up axes: the ring moves the same way on screen
+    // however the player has turned the view
     const camera = state.camera;
     v.center.set(DONUT_POSITION[0], DONUT_POSITION[1], DONUT_POSITION[2]);
     v.right.setFromMatrixColumn(camera.matrixWorld, 0);
@@ -341,18 +292,25 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
       // Ray from the camera through the ring, in doughnut-local space; the bite lands on
       // the first piece of doughnut the ray meets that has not been eaten yet
       donut.updateWorldMatrix(true, false);
-      donut.worldToLocal(v.origin.copy(state.camera.position));
+      donut.worldToLocal(v.origin.copy(camera.position));
       donut.worldToLocal(v.dir.copy(v.aim)).sub(v.origin).normalize();
       const bites = biteListRef.current;
-      for (let t = 0; t < 14; t += 0.06) {
+      for (let t = 0; t < 16; t += 0.04) {
         v.p.copy(v.origin).addScaledVector(v.dir, t);
-        const inside = v.p.x * v.p.x + (v.p.y / HEIGHT) ** 2 + v.p.z * v.p.z <= 1;
-        if (inside && !insideAnyBite(v.p.x, v.p.y, v.p.z, bites)) {
+        if (insideDonut(v.p.x, v.p.y, v.p.z) && !insideAnyBite(v.p.x, v.p.y, v.p.z, bites)) {
+          // Centre the bite a little deeper than the surface point, like real teeth
+          v.p.addScaledVector(v.dir, BITE_RADIUS * 0.35);
           const bite: Bite = [v.p.x, v.p.y, v.p.z, BITE_RADIUS];
+          const id = bites.length;
           biteListRef.current = [...bites, bite];
-          squash.current = 1;
+          wobble.current = 1;
           playCrunch();
           setBiteList(biteListRef.current);
+          setCrumbBursts((list) => [...list.slice(-12), { id, origin: donut.localToWorld(v.p.clone()) }]);
+          if (reachesJam(bite)) {
+            const flow = makeJamFlow(bite, donut, id);
+            setJamFlows((list) => [...list.slice(-7), flow]);
+          }
           break;
         }
       }
@@ -361,14 +319,19 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
 
   return (
     <>
-      <ambientLight intensity={0.15} />
-      <directionalLight position={[2, 5, 6]} intensity={0.7} />
+      <Setting />
 
       {!finished && (
-        <group ref={donutRef} position={DONUT_POSITION} rotation={[0.3, 0.5, 0]} scale={DONUT_SCALE}>
+        <group ref={donutRef} position={DONUT_POSITION} rotation={DONUT_ROTATION} scale={DONUT_SCALE}>
           <Sufganiyah bites={biteList} />
         </group>
       )}
+
+      {/* Jam running out of bites, and crumbs on the plate */}
+      {jamFlows.map((flow) => (
+        <JamFlow key={flow.id} spec={flow} />
+      ))}
+      <Crumbs bursts={crumbBursts} plateY={PLATE_SURFACE} />
 
       {/* Aim ring: where the next bite will be taken */}
       <group ref={aimRef} visible={false}>

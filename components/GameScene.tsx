@@ -18,6 +18,15 @@ import { RealHand } from './RealHand';
 const ENV_MAP_URL = `${import.meta.env.BASE_URL}hdri/potsdamer_platz_1k.hdr`;
 
 /** Camera that backs away on tall (portrait) screens so the whole menorah stays in view. */
+/** Test hook: exposes the renderer so automated tests can check for shader recompiles. */
+const DebugHook: React.FC = () => {
+  const gl = useThree((state) => state.gl);
+  useEffect(() => {
+    (window as any).__hxrRenderer = gl;
+  }, [gl]);
+  return null;
+};
+
 const ResponsiveCamera: React.FC = () => {
   const size = useThree((state) => state.size);
   const position = cameraPositionFor(size.width / Math.max(size.height, 1));
@@ -110,6 +119,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
       {!forcedQuality && <PerformanceMonitor onDecline={handleDecline} />}
 
       <ResponsiveCamera />
+      <DebugHook />
       <OrbitControls 
         target={[0, 1, 0]} 
         enablePan={false} 
@@ -172,7 +182,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
                 <>
                   <HandManager debugMode={debugMode} onHandStatusChange={onHandStatusChange} />
                   <Suspense fallback={null}>
-                    <RealHand anchor="pinch" />
+                    <RealHand anchor="pinch" hidden={localIsWon} />
                   </Suspense>
                 </>
             ) : (

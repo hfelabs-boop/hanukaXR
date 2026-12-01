@@ -248,22 +248,73 @@ async function handGame(browser) {
   check(!(await page.getByText('We cannot detect you').isVisible()), 'warning hidden once hand is detected');
   check(await dwellBadge(page).count() === 0, 'no lighting without a pinch');
 
+  const programs = () => page.evaluate(() => window.__hxrRenderer.info.programs.length);
+  const programNames = () => page.evaluate(() => window.__hxrRenderer.info.programs.map((p) => p.cacheKey));
+  // Frame-time recorder (rAF intervals), to look for hitches
+  await page.evaluate(() => {
+    window.__frames = [];
+    let last = performance.now();
+    const tick = (t) => { window.__frames.push(t - last); last = t; requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  let programsAfterFirst = 0;
   for (let i = 0; i < CANDLE_X.length; i++) {
     await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP, true), i + 1, `candle ${i + 1}/8`);
+    if (i === 0) {
+      programsAfterFirst = await programs();
+      globalThis.__namesAfterFirst = await programNames();
+      // The held Shamash and the 3D hand's pinch point are the same point
+      const pos = await page.evaluate(() => window.__hxrPositions);
+      const gap = pos.cursor && pos.handPinch ? Math.hypot(pos.cursor[0] - pos.handPinch[0], pos.cursor[1] - pos.handPinch[1]) : Infinity;
+      check(gap < 0.01, `Shamash sits at the 3D hand's pinch point (gap ${gap.toFixed(4)})`);
+    }
     if (i === 3) await shot(page, '2-hand-half-lit');
   }
   check(!(await winBanner(page).isVisible()), 'not won before the Shamash is placed');
 
+  await page.evaluate(() => { window.__frames = []; });
   await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);
   await winBanner(page).waitFor({ state: 'visible', timeout: 20000 });
   ok('Shamash placed -> "Happy Hanukkah!" shown');
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(1500);
   await shot(page, '2-hand-won');
+  const programsAtEnd = await programs();
+  if (programsAtEnd !== programsAfterFirst) {
+    const end = await programNames();
+    const fresh = end.filter((n) => !globalThis.__namesAfterFirst.includes(n));
+    const info = await page.evaluate((keys) => {
+      const r = window.__hxrRenderer;
+      const gl = r.getContext();
+      return r.info.programs.filter((p) => keys.includes(p.cacheKey)).map((p) => {
+        const shaders = gl.getAttachedShaders(p.program);
+        return { name: p.name, frag: (gl.getShaderSource(shaders[1]) || '').split('\n').filter((l) => /uniform|void main/.test(l)).slice(-12).join(' | ') };
+      });
+    }, fresh);
+    console.log('      new programs:', JSON.stringify(info).slice(0, 300));
+    const flames = end.filter((k) => k.startsWith(fresh[0].split(',')[0] + ','));
+    if (flames.length > 1) {
+      const [a, b] = flames.map((k) => k.split(','));
+      console.log('      differs at:', a.map((v, i) => (v !== b[i] ? `${i}:${v}->${b[i]}` : null)).filter(Boolean).join(' '));
+    }
+  }
+  check(programsAtEnd === programsAfterFirst, `no shader compiles while lighting candles or placing the Shamash (${programsAfterFirst} -> ${programsAtEnd} programs)`);
+  const frames = await page.evaluate(() => window.__frames.slice(2));
+  const sorted = [...frames].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const worst = sorted[sorted.length - 1];
+  check(worst < Math.max(4 * median, 250), `no hitch while placing the Shamash (median frame ${median.toFixed(0)} ms, worst ${worst.toFixed(0)} ms)`);
+
+  // After the win the hand must not stay frozen on screen
+  await set(CANDLE_X[2], 0.5, true);
+  await page.waitForTimeout(800);
+  check(await page.evaluate(() => window.__hxrPositions.handPinch === null && window.__hxrPositions.cursor === null), 'hand and Shamash are cleared after the win');
 
   // Reset (R) clears the win
   await page.keyboard.press('r');
   await winBanner(page).waitFor({ state: 'detached', timeout: 5000 });
   ok('reset (R) restarts the game');
+  await page.waitForFunction(() => window.__hxrPositions.handPinch !== null, null, { timeout: 10000 });
+  ok('3D hand follows the hand again after reset');
 
   check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
   await context.close();
@@ -312,10 +363,13 @@ async function allThemes(browser) {
     const set = (x, y, pinch) => page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImage(x, y), pinch });
     await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
     await page.waitForFunction(() => Number(document.body.dataset.litCandles) === 1, null, { timeout: 30000 });
+    const before = await page.evaluate(() => window.__hxrRenderer.info.programs.length);
     await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);
     await winBanner(page).waitFor({ state: 'visible', timeout: 30000 });
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(1200);
     await shot(page, `4-theme-${theme}`);
+    const after = await page.evaluate(() => window.__hxrRenderer.info.programs.length);
+    check(after === before, `${theme}: no shader compiles when the Shamash is placed (${before} -> ${after})`);
     check(errors.length === 0, `${theme}: played to the win, no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
     await context.close();
   }
@@ -410,7 +464,7 @@ async function donutGame(browser) {
   const bitesNow = () => page.evaluate(() => Number(document.body.dataset.bites));
   const chew = async (nx, ny) => {
     await setFace(nx, ny, false);
-    await page.waitForTimeout(500); // let the aim ring travel
+    await page.waitForTimeout(1000); // let the aim ring travel (slow software rendering in CI)
     await setFace(nx, ny, true);
     await page.waitForTimeout(600);
     await setFace(nx, ny, false);
@@ -428,7 +482,7 @@ async function donutGame(browser) {
 
   // Aim at the middle: one bite
   await chew(0.5, 0.5);
-  check(await bitesNow() === 1, 'bite taken where the head is aiming');
+  { const b = await bitesNow(); check(b === 1, `bite taken where the head is aiming (bites: ${b})`); }
 
   // Move the head around and keep chewing until it is all gone
   const aims = [[0.45, 0.5], [0.55, 0.5], [0.5, 0.46], [0.5, 0.54], [0.44, 0.46], [0.56, 0.46], [0.44, 0.54], [0.56, 0.54], [0.5, 0.5], [0.47, 0.5], [0.53, 0.5]];

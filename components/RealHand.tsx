@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Bone, Group, MathUtils, Matrix4, MeshPhysicalMaterial, Object3D, Quaternion, SkinnedMesh, Vector3 } from 'three';
-import { handPoseStore } from './tracking';
+import { debugPositions, getSmoothedPinch, handPoseStore } from './tracking';
 import { playAreaFor } from './layout';
 
 // =========================================================================================
@@ -108,9 +108,11 @@ interface RealHandProps {
   clampY?: [number, number];
   /** Depth of the anchor point in the scene */
   z?: number;
+  /** Hide the hand (e.g. once the game is over) */
+  hidden?: boolean;
 }
 
-export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY = [-1, 4], z = 0.3 }) => {
+export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY = [-1, 4], z = 0.3, hidden = false }) => {
   const size = useThree((state) => state.size);
   const [left, right] = useLoader(GLTFLoader, [MODEL_URLS.Left, MODEL_URLS.Right]);
   const groupRef = useRef<Group>(null);
@@ -151,16 +153,25 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     [],
   );
 
-  useFrame((_state, delta) => {
+  useFrame((state, delta) => {
     const group = groupRef.current;
     if (!group) return;
     const pose = handPoseStore.current;
+    // Pinch anchor: the exact smoothed point the held Shamash uses (shared per frame)
+    const pinchPoint = anchor === 'pinch' ? getSmoothedPinch(state.clock.elapsedTime, delta) : null;
+    if (hidden || (anchor === 'pinch' && !pinchPoint)) {
+      left.scene.visible = right.scene.visible = false;
+      tmp.hasSmoothed = false;
+      debugPositions.handPinch = null;
+      return;
+    }
     const side = pose.label === 'Left' ? 'Right' : 'Left'; // the player's actual hand (see top)
     const rig = pose.present ? rigs[side] : null;
     left.scene.visible = !!rig && side === 'Left';
     right.scene.visible = !!rig && side === 'Right';
     if (!rig || pose.landmarks.length < 21) {
       tmp.hasSmoothed = false;
+      debugPositions.handPinch = null;
       return;
     }
 
@@ -172,14 +183,16 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     if (anchor === 'pinch') a.set((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2, (lm[4].z + lm[8].z) / 2);
     else a.set((lm[0].x + lm[5].x + lm[17].x) / 3, (lm[0].y + lm[5].y + lm[17].y) / 3, (lm[0].z + lm[5].z + lm[17].z) / 3);
 
-    const anchorX = MathUtils.clamp((0.5 - a.x) * area.width * 1.4, -clampX, clampX);
-    const anchorY = MathUtils.clamp((0.5 - a.y) * area.height * 1.4, clampY[0], clampY[1]);
+    const anchorX = pinchPoint ? pinchPoint.x : MathUtils.clamp((0.5 - a.x) * area.width * 1.4, -clampX, clampX);
+    const anchorY = pinchPoint ? pinchPoint.y : MathUtils.clamp((0.5 - a.y) * area.height * 1.4, clampY[0], clampY[1]);
     const k = 1 - Math.pow(0.55, Math.min(delta, 0.25) * 60); // smoothing against jitter
     for (let i = 0; i < 21; i++) {
+      // Relative to the anchor point (only the hand's shape is smoothed here; its position comes
+      // from the shared pinch point, so it is not smoothed twice)
       tmp.pts[i].set(
-        anchorX - (lm[i].x - a.x) * pose.aspect * unit,
-        anchorY - (lm[i].y - a.y) * unit,
-        z + (lm[i].z - a.z) * pose.aspect * unit, // depth flipped: seen from the player's side
+        -(lm[i].x - a.x) * pose.aspect * unit,
+        -(lm[i].y - a.y) * unit,
+        (lm[i].z - a.z) * pose.aspect * unit, // depth flipped: seen from the player's side
       );
       if (tmp.hasSmoothed) tmp.smoothed[i].lerp(tmp.pts[i], k);
       else tmp.smoothed[i].copy(tmp.pts[i]);
@@ -230,6 +243,7 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     else tmp.pos.copy(b['wrist'].position).add(b['index-finger-phalanx-proximal'].position).add(b['pinky-finger-phalanx-proximal'].position).divideScalar(3);
     group.scale.setScalar(HAND_SCALE);
     group.position.set(anchorX, anchorY, z).addScaledVector(tmp.pos, -HAND_SCALE);
+    debugPositions.handPinch = [group.position.x + tmp.pos.x * HAND_SCALE, group.position.y + tmp.pos.y * HAND_SCALE];
   });
 
   return (

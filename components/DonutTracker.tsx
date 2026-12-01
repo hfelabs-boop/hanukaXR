@@ -1,13 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 import { acquireVideoElement, mediapipeAssetUrl, startCameraLoop, syncCanvasToVideo } from './tracking';
 
-// Tracking for the sufganiyah game: only the face is needed - how wide the mouth is open.
+// Tracking for the sufganiyah game: only the face is needed - where the mouth is (to aim)
+// and how wide it is open (to bite).
 
 export interface DonutTrackingData {
-  mouth: { present: boolean; open: number };
+  /** x / y: mouth centre in normalized camera-image coordinates; open: lip gap / mouth width */
+  mouth: { present: boolean; x: number; y: number; open: number };
 }
 
-const emptyData = (): DonutTrackingData => ({ mouth: { present: false, open: 0 } });
+const emptyData = (): DonutTrackingData => ({ mouth: { present: false, x: 0.5, y: 0.5, open: 0 } });
 
 /** Written by DonutTracker, read every frame by DonutGame. */
 export const donutStore = { current: emptyData() };
@@ -75,9 +77,14 @@ export const DonutTracker: React.FC<DonutTrackerProps> = ({ debugMode, onStatusC
         // Mouth opening relative to mouth width: independent of distance from the camera
         const width = Math.hypot(face[MOUTH_RIGHT].x - face[MOUTH_LEFT].x, face[MOUTH_RIGHT].y - face[MOUTH_LEFT].y);
         const gap = Math.hypot(face[LIP_BOTTOM].x - face[LIP_TOP].x, face[LIP_BOTTOM].y - face[LIP_TOP].y);
-        donutStore.current.mouth = { present: true, open: width > 0 ? gap / width : 0 };
+        donutStore.current.mouth = {
+          present: true,
+          x: (face[LIP_TOP].x + face[LIP_BOTTOM].x) / 2,
+          y: (face[LIP_TOP].y + face[LIP_BOTTOM].y) / 2,
+          open: width > 0 ? gap / width : 0,
+        };
       } else {
-        donutStore.current.mouth = { present: false, open: 0 };
+        donutStore.current.mouth = { present: false, x: 0.5, y: 0.5, open: 0 };
       }
       reportStatus(!!face);
     });

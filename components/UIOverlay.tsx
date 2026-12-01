@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, GameStep } from '../types';
 import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, PaletteIcon, QuestionIcon, ResetIcon } from './Icons';
-import { TOTAL_BITES } from './DonutGame';
 import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
@@ -181,12 +180,12 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     donutIntro: "המשחק משתמש במצלמה כדי לזהות את הפה שלכם.",
     donutSteps: [
       "1. הסופגנייה מחכה לכם – לא צריך להחזיק אותה.",
-      "2. פתחו פה גדול – וסגרו כדי לנגוס. כל ביס מוריד חתיכה.",
-      "3. אפשר לסובב אותה עם העכבר או עם האצבע. נוגסים עד שהיא נגמרת!",
+      "2. הזיזו את הראש כדי לכוון את הטבעת לאזור בסופגנייה.",
+      "3. פתחו פה גדול – וסגרו כדי לנגוס שם. אפשר לסובב אותה עם העכבר או האצבע. נוגסים עד שהיא נגמרת!",
     ],
     donutWin: "מדהים! חסכתם 2000 קלוריות",
     donutLost: "אנחנו לא מזהים את הפנים שלכם",
-    bitesLabel: "ביסים",
+    bitesLabel: "נאכל",
     menu: "תפריט",
     backToMenu: "חזרה לתפריט",
   },
@@ -260,12 +259,12 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     donutIntro: "This game uses the camera to track your mouth.",
     donutSteps: [
       "1. The sufganiyah is waiting for you - no need to hold it.",
-      "2. Open your mouth wide - and close it to take a bite. Every bite removes a piece.",
-      "3. Turn it around with the mouse or your finger. Keep biting until it is gone!",
+      "2. Move your head to aim the ring at a part of the sufganiyah.",
+      "3. Open wide - and close to bite there. Turn it with the mouse or a finger. Keep biting until it is gone!",
     ],
     donutWin: "Amazing! You saved 2000 calories",
     donutLost: "We cannot see your face",
-    bitesLabel: "Bites",
+    bitesLabel: "Eaten",
     menu: "Menu",
     backToMenu: "Back to menu",
   }
@@ -763,7 +762,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             {isDonut && !isWon && (
                 <div className={`absolute top-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-none z-40 flex items-center gap-2 bg-black/70 border border-pink-400/50 rounded-full px-4 py-2 text-pink-200 font-bold text-lg`}>
                     <DonutIcon className="w-6 h-6" />
-                    <span>{t.bitesLabel}: <span dir="ltr">{bites}/{TOTAL_BITES}</span></span>
+                    <span>{t.bitesLabel}: <span dir="ltr">{bites}%</span></span>
                 </div>
             )}
 

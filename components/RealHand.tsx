@@ -14,9 +14,19 @@ import { playAreaFor } from './layout';
 //     orientation,
 //   - every finger bone is rotated to point along the measured bone direction while keeping
 //     the model's own bone lengths, so the skin never stretches.
-// The camera image is mirrored on screen, which turns a right hand into a left-shaped one,
-// so the model matching MediaPipe's (un-mirrored) handedness label is the right one to show.
+//
+// First-person view: the hand is shown the way you see your own hand - raise your left hand
+// with the palm to the camera and you see the BACK of a left hand, thumb on the same side as
+// in a mirror. That is the camera's view mirrored left-right AND flipped in depth; the two
+// flips cancel out, so the model is the player's actual hand. MediaPipe's handedness label
+// assumes a mirrored image, so for our un-mirrored camera frames it is the opposite hand.
+//
+// Size is fixed in scene units (not taken from how big the hand looks to the camera) so the
+// hand stays in proportion to the candle and the menorah.
 // =========================================================================================
+
+// Scene units per metre. A Hanukkah candle (~10 cm) is 0.8 units tall in this scene.
+const HAND_SCALE = 8;
 
 const MODEL_URLS = {
   Left: `${import.meta.env.BASE_URL}models/hand-left.glb`,
@@ -58,8 +68,6 @@ interface Rig {
   restPos: Record<string, Vector3>;
   restQuat: Record<string, Quaternion>;
   restPalmInv: Quaternion;
-  /** wrist -> middle knuckle distance in model units */
-  restPalmLength: number;
 }
 
 const buildRig = (scene: Object3D, skin: MeshPhysicalMaterial): Rig | null => {
@@ -89,7 +97,6 @@ const buildRig = (scene: Object3D, skin: MeshPhysicalMaterial): Rig | null => {
     restPos,
     restQuat,
     restPalmInv: restPalm.invert(),
-    restPalmLength: restPos['wrist'].distanceTo(restPos['middle-finger-phalanx-proximal']),
   };
 };
 
@@ -140,7 +147,6 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
       restDir: new Vector3(),
       pos: new Vector3(),
       anchorImg: new Vector3(),
-      scale: 0,
     }),
     [],
   );
@@ -149,9 +155,10 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     const group = groupRef.current;
     if (!group) return;
     const pose = handPoseStore.current;
-    const rig = pose.present ? rigs[pose.label] : null;
-    left.scene.visible = !!rig && pose.label === 'Left';
-    right.scene.visible = !!rig && pose.label === 'Right';
+    const side = pose.label === 'Left' ? 'Right' : 'Left'; // the player's actual hand (see top)
+    const rig = pose.present ? rigs[side] : null;
+    left.scene.visible = !!rig && side === 'Left';
+    right.scene.visible = !!rig && side === 'Right';
     if (!rig || pose.landmarks.length < 21) {
       tmp.hasSmoothed = false;
       return;
@@ -172,7 +179,7 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
       tmp.pts[i].set(
         anchorX - (lm[i].x - a.x) * pose.aspect * unit,
         anchorY - (lm[i].y - a.y) * unit,
-        z - (lm[i].z - a.z) * pose.aspect * unit,
+        z + (lm[i].z - a.z) * pose.aspect * unit, // depth flipped: seen from the player's side
       );
       if (tmp.hasSmoothed) tmp.smoothed[i].lerp(tmp.pts[i], k);
       else tmp.smoothed[i].copy(tmp.pts[i]);
@@ -186,8 +193,6 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
       return;
     }
     tmp.palm.copy(tmp.q).multiply(rig.restPalmInv);
-    const scale = P[0].distanceTo(P[9]) / rig.restPalmLength;
-    tmp.scale = tmp.scale ? MathUtils.lerp(tmp.scale, scale, k * 0.5) : scale;
 
     const restWrist = rig.restPos['wrist'];
     const placeRigid = (name: string) => {
@@ -219,9 +224,12 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
       }
     }
 
-    // --- Place the whole hand: model wrist -> measured wrist ---
-    group.scale.setScalar(tmp.scale);
-    group.position.copy(P[0]).addScaledVector(restWrist, -tmp.scale);
+    // --- Place the whole hand so its pinch point (or palm) sits exactly on the tracked point ---
+    const b = rig.bones;
+    if (anchor === 'pinch') tmp.pos.addVectors(b['thumb-tip'].position, b['index-finger-tip'].position).multiplyScalar(0.5);
+    else tmp.pos.copy(b['wrist'].position).add(b['index-finger-phalanx-proximal'].position).add(b['pinky-finger-phalanx-proximal'].position).divideScalar(3);
+    group.scale.setScalar(HAND_SCALE);
+    group.position.set(anchorX, anchorY, z).addScaledVector(tmp.pos, -HAND_SCALE);
   });
 
   return (

@@ -406,31 +406,50 @@ async function donutGame(browser) {
   check(await page.evaluate(() => window.__fake.handSends === 0), 'no hand tracking needed for the sufganiyah');
   check(await page.getByText('We cannot see your face').isVisible(), 'warning while no face is visible');
 
-  const setFace = (open) => page.evaluate((f) => { window.__fake.face = f; }, { nx: 0.5, ny: 0.45, open });
+  const setFace = (nx, ny, open) => page.evaluate((f) => { window.__fake.face = f; }, { nx, ny, open });
   const bitesNow = () => page.evaluate(() => Number(document.body.dataset.bites));
+  const chew = async (nx, ny) => {
+    await setFace(nx, ny, false);
+    await page.waitForTimeout(500); // let the aim ring travel
+    await setFace(nx, ny, true);
+    await page.waitForTimeout(600);
+    await setFace(nx, ny, false);
+    await page.waitForTimeout(500);
+  };
 
   // A closed mouth does nothing
-  await setFace(false);
+  await setFace(0.5, 0.5, false);
   await page.waitForTimeout(1500);
   check(await bitesNow() === 0, 'no bite while the mouth stays closed');
 
-  for (let i = 1; i <= 8; i++) {
-    await setFace(true);
-    await page.waitForTimeout(700);
-    await setFace(false);
-    await page.waitForFunction((n) => Number(document.body.dataset.bites) === n, i, { timeout: 20000 });
-    if (i === 3) { await page.waitForTimeout(400); await shot(page, '6-donut-3-bites'); }
-    if (i === 4) {
-      // Turn the sufganiyah with the mouse (drag on the scene); later bites follow the view
-      await page.mouse.move(640, 560);
+  // Aiming past the sufganiyah (head far to the side) and chewing: nothing to bite there
+  await chew(0.25, 0.5);
+  check(await bitesNow() === 0, 'no bite when aiming away from the sufganiyah');
+
+  // Aim at the middle: one bite
+  await chew(0.5, 0.5);
+  check(await bitesNow() === 1, 'bite taken where the head is aiming');
+
+  // Move the head around and keep chewing until it is all gone
+  const aims = [[0.45, 0.5], [0.55, 0.5], [0.5, 0.46], [0.5, 0.54], [0.44, 0.46], [0.56, 0.46], [0.44, 0.54], [0.56, 0.54], [0.5, 0.5], [0.47, 0.5], [0.53, 0.5]];
+  let dragged = false;
+  for (let i = 0; i < 40; i++) {
+    if (await page.evaluate(() => Number(document.body.dataset.eaten)) >= 100) break;
+    const [nx, ny] = aims[i % aims.length];
+    await chew(nx, ny);
+    if (i === 2) { await shot(page, '6-donut-3-bites'); }
+    if (i === 6) { await shot(page, '6-donut-6-bites'); }
+    if (i === 3 && !dragged) {
+      // Turn the sufganiyah with the mouse (drag on the scene)
+      dragged = true;
+      await page.mouse.move(640, 600);
       await page.mouse.down();
-      await page.mouse.move(760, 550, { steps: 6 });
+      await page.mouse.move(740, 590, { steps: 6 });
       await page.mouse.up();
       ok('dragging with the mouse turns the sufganiyah view');
     }
-    if (i === 6) { await page.waitForTimeout(400); await shot(page, '6-donut-6-bites'); }
   }
-  ok('8 bites taken by opening and closing the mouth');
+  check(await page.evaluate(() => Number(document.body.dataset.eaten)) >= 100, `sufganiyah eaten completely (${await bitesNow()} bites)`);
   await page.getByText('Amazing! You saved 2000 calories').waitFor({ state: 'visible', timeout: 10000 });
   ok('finish message: "Amazing! You saved 2000 calories"');
   await page.waitForTimeout(600);

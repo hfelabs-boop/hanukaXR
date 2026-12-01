@@ -177,7 +177,7 @@ export const Menorah: React.FC<MenorahProps> = memo(({
 
         return (
           <group key={c.id} position={[c.x, slotHolderY(c), c.z]}>
-              <Holder slot={c}>
+              <Holder slot={c} lit={showCandle && lit}>
                 {showCandle && <CandleGeometry lit={lit} style={candleStyleFor(theme, c.id)} />}
                 {isShamash && highlightShamashSpot && !shamashAttached && <ShamashTargetMarker />}
               </Holder>

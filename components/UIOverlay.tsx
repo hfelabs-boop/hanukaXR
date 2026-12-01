@@ -86,6 +86,8 @@ interface TranslationStrings {
   chooseMode: string;
   chooseMenorah: string;
   menorahStyle: string;
+  whichCandle: string;
+  ordinals: string[];
 }
 
 const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
@@ -148,6 +150,8 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     chooseMode: "בחר שיטת שליטה:",
     chooseMenorah: "בחרו חנוכייה:",
     menorahStyle: "סגנון חנוכייה",
+    whichCandle: "איזה נר של חנוכה מדליקים?",
+    ordinals: ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שביעי", "שמיני"],
   },
   en: {
     title: "Hanukkah XR - Virtual Hand-Tracking Menorah (VHTM)",
@@ -208,6 +212,8 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     chooseMode: "Choose Control Mode:",
     chooseMenorah: "Choose a menorah:",
     menorahStyle: "Menorah Style",
+    whichCandle: "Which Hanukkah candle are you lighting?",
+    ordinals: ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"],
   }
 };
 
@@ -436,6 +442,30 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
           <p className="text-lg md:text-2xl mb-2 text-gray-200">
             {t.welcome}
           </p>
+
+          {/* Which night is it? Sets how many candles are lit in this game */}
+          <div className="mt-4 bg-slate-700/50 p-4 rounded-xl border border-slate-600">
+              <p className="text-base md:text-lg text-amber-300 mb-3 font-bold">{t.whichCandle}</p>
+              <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label={t.whichCandle}>
+                  {t.ordinals.map((label, i) => {
+                      const n = i + 1;
+                      const selected = targetCandleCount === n;
+                      return (
+                          <button
+                              key={n}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              data-night={n}
+                              onClick={() => onUpdateCandleCount && onUpdateCandleCount(n - targetCandleCount)}
+                              className={`py-2 px-1 rounded-xl border-2 text-sm md:text-base font-bold transition-all ${selected ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-slate-800 border-slate-700 text-gray-400 hover:border-gray-500'}`}
+                          >
+                              {label} ({n})
+                          </button>
+                      );
+                  })}
+              </div>
+          </div>
 
           {/* Mode Selector in Welcome Screen */}
           <div className="my-6 bg-slate-700/50 p-4 rounded-xl border border-slate-600">

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Box, Cylinder, Edges, RoundedBox } from '@react-three/drei';
-import { CatmullRomCurve3, Group, Mesh, Quaternion, TubeGeometry, Vector3 } from 'three';
+import { AdditiveBlending, AudioContext as ThreeAudioContext, CatmullRomCurve3, Group, Mesh, Quaternion, TubeGeometry, Vector3 } from 'three';
 import { CANDLE_DATA, CandleSlot, HUB_Y, slotHolderY } from './layout';
 import { KIDS_COLORS, MenorahTheme } from './themes';
 import { RealisticHolder, RealisticStructure } from './RealisticMenorah';
@@ -20,6 +20,8 @@ export interface StructureProps {
 
 export interface HolderProps {
   slot: CandleSlot;
+  /** True once this slot's candle is present and burning */
+  lit?: boolean;
   children?: React.ReactNode;
 }
 
@@ -505,6 +507,170 @@ const HmdHolder: React.FC<HolderProps> = ({ children }) => (
   </>
 );
 
+// -------------------------------------- turret --------------------------------------
+// An armoured turret with a battery of upright gun barrels. The candles ARE the barrels:
+// the moment one is lit it fires - muzzle flash, recoil, a shell streaking upwards and a boom.
+
+const ARMOR = '#737d57';
+const ARMOR_DARK = '#525a3d';
+
+const ArmorMaterial: React.FC<{ dark?: boolean }> = ({ dark }) => (
+  <meshStandardMaterial color={dark ? ARMOR_DARK : ARMOR} metalness={0.55} roughness={0.55} />
+);
+
+/** Short low-passed noise burst. Silently does nothing if audio is unavailable. */
+const playBoom = () => {
+  try {
+    const ctx = ThreeAudioContext.getContext() as unknown as globalThis.AudioContext;
+    if (ctx.state !== 'running') return;
+    const length = Math.floor(ctx.sampleRate * 0.5);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp((-i / length) * 7);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 500;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.7;
+    source.connect(filter).connect(gain).connect(ctx.destination);
+    source.start();
+  } catch {
+    // no audio - the visual effect is enough
+  }
+};
+
+const TurretStructure: React.FC<StructureProps> = () => (
+  <group>
+    {/* Hull with tracks */}
+    <Box args={[5.9, 0.5, 1.7]} position={[0, 0.25, 0.1]} castShadow receiveShadow>
+      <ArmorMaterial dark />
+    </Box>
+    {[-0.82, 1.02].map((z) => (
+      <Box key={z} args={[6.1, 0.42, 0.22]} position={[0, 0.21, z]}>
+        <meshStandardMaterial color="#1c1c1c" roughness={0.9} />
+      </Box>
+    ))}
+    {/* Turret ring and armoured body */}
+    <Cylinder args={[1.5, 1.7, 0.2, 32]} position={[0, 0.6, 0.1]} scale={[1.7, 1, 0.5]}>
+      <ArmorMaterial dark />
+    </Cylinder>
+    <Box args={[5.6, 0.75, 1.25]} position={[0, 1.07, 0.15]} castShadow>
+      <ArmorMaterial />
+    </Box>
+    {/* Sloped front plate */}
+    <Box args={[5.6, 0.55, 0.06]} position={[0, 0.95, 0.9]} rotation={[-0.5, 0, 0]}>
+      <ArmorMaterial dark />
+    </Box>
+    {/* Commander's cupola carrying the Shamash barrel */}
+    <Cylinder args={[0.34, 0.42, 0.5, 20]} position={[0, 1.69, 0]} castShadow>
+      <ArmorMaterial dark />
+    </Cylinder>
+    {/* Thin mount only: the Shamash barrel itself is in the player's hand until the end */}
+    <Cylinder args={[0.05, 0.07, 1.0, 12]} position={[0, 2.44, 0]} castShadow>
+      <ArmorMaterial dark />
+    </Cylinder>
+    {/* Lower barrels rising out of the turret roof to each muzzle */}
+    {ARM_SLOTS.map((c) => (
+      <group key={c.id} position={[c.x, 0, c.z]}>
+        <Cylinder args={[0.16, 0.19, 0.16, 16]} position={[0, 1.52, 0]}>
+          <ArmorMaterial dark />
+        </Cylinder>
+        <Cylinder args={[0.105, 0.125, 0.5, 16]} position={[0, 1.83, 0]} castShadow>
+          <ArmorMaterial />
+        </Cylinder>
+      </group>
+    ))}
+  </group>
+);
+
+// [x drift, z drift, rise speed] per smoke puff
+const SMOKE_PUFFS: [number, number, number][] = [
+  [0.12, 0.05, 0.45], [-0.13, 0.02, 0.4], [0.03, -0.1, 0.55], [-0.05, 0.12, 0.3], [0.09, -0.06, 0.25],
+];
+
+const TurretHolder: React.FC<HolderProps> = ({ lit = false, children }) => {
+  const barrelRef = useRef<Group>(null);
+  const shellRef = useRef<Mesh>(null);
+  const flashRef = useRef<Mesh>(null);
+  const smokeRefs = useRef<(Mesh | null)[]>([]);
+  const fireTime = useRef(-1); // seconds since firing, -1 = idle
+  const wasLit = useRef(lit); // already-lit barrels (e.g. after a style switch) do not re-fire
+
+  useEffect(() => {
+    if (lit && !wasLit.current) {
+      fireTime.current = 0;
+      playBoom();
+    }
+    wasLit.current = lit;
+  }, [lit]);
+
+  useFrame((_state, delta) => {
+    if (fireTime.current < 0) return;
+    const t = (fireTime.current += Math.min(delta, 0.1));
+    // Recoil: the barrel kicks down into its mount and slides back
+    if (barrelRef.current) barrelRef.current.position.y = -0.2 * Math.exp(-t * 7);
+    if (shellRef.current) {
+      shellRef.current.visible = t < 1.6;
+      shellRef.current.position.y = 1.0 + t * 4.5;
+      (shellRef.current.material as any).opacity = Math.max(0, 1 - t / 1.6);
+    }
+    if (flashRef.current) {
+      flashRef.current.visible = t < 0.6;
+      flashRef.current.scale.setScalar(1 + t * 9);
+      (flashRef.current.material as any).opacity = Math.max(0, 1 - t / 0.6);
+    }
+    // Small smoke puffs drifting up and apart from the muzzle
+    smokeRefs.current.forEach((puff, i) => {
+      if (!puff) return;
+      const [dx, dz, rise] = SMOKE_PUFFS[i];
+      puff.visible = t < 2.2;
+      puff.position.set(dx * t, 1.05 + rise * t, dz * t);
+      puff.scale.setScalar(1 + t * 1.6);
+      (puff.material as any).opacity = 0.3 * Math.max(0, 1 - t / 2.2);
+    });
+    if (t > 2.5) {
+      fireTime.current = -1;
+      if (barrelRef.current) barrelRef.current.position.y = 0;
+    }
+  });
+
+  return (
+    <>
+      {/* Recoil sleeve / mount */}
+      <Cylinder args={[0.125, 0.125, 0.34, 16]} position={[0, -0.16, 0]} castShadow>
+        <ArmorMaterial dark />
+      </Cylinder>
+      <mesh position={[0, 0.01, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.125, 0.02, 8, 20]} />
+        <meshStandardMaterial color="#1c1c1c" metalness={0.7} roughness={0.4} />
+      </mesh>
+      {/* The upper barrel (the "candle") recoils when it fires */}
+      <group ref={barrelRef}>{children}</group>
+      {/* Shell streaking upwards */}
+      <mesh ref={shellRef} visible={false} scale={[1, 4, 1]}>
+        <sphereGeometry args={[0.06, 10, 10]} />
+        <meshBasicMaterial color={[4, 2.6, 0.8]} toneMapped={false} transparent depthWrite={false} />
+      </mesh>
+      {/* Smoke */}
+      {SMOKE_PUFFS.map((_, i) => (
+        <mesh key={i} ref={(el) => { smokeRefs.current[i] = el; }} visible={false}>
+          <sphereGeometry args={[0.07, 10, 10]} />
+          <meshStandardMaterial color="#b0b0b0" roughness={1} transparent depthWrite={false} />
+        </mesh>
+      ))}
+      {/* Muzzle flash */}
+      <mesh ref={flashRef} position={[0, 1.0, 0]} visible={false}>
+        <sphereGeometry args={[0.1, 14, 14]} />
+        <meshBasicMaterial color={[4, 2.2, 0.6]} toneMapped={false} transparent depthWrite={false} blending={AdditiveBlending} />
+      </mesh>
+    </>
+  );
+};
+
 // --------------------------------------- kids ---------------------------------------
 // Chunky, colourful toy: rainbow arms, a smiling face and spinning dreidels.
 
@@ -593,5 +759,6 @@ export const THEME_PARTS: Record<MenorahTheme, ThemeParts> = {
   drones: { Structure: DronesStructure, Holder: DroneHolder },
   cyber: { Structure: CyberStructure, Holder: CyberHolder },
   hmd: { Structure: HmdStructure, Holder: HmdHolder },
+  turret: { Structure: TurretStructure, Holder: TurretHolder },
   kids: { Structure: KidsStructure, Holder: KidsHolder },
 };

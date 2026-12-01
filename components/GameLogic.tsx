@@ -67,6 +67,11 @@ export const GameLogic: React.FC<GameLogicProps> = ({
   const SHAMASH_TOLERANCE_XY = hitAreaRadius * 1.5; 
   const SHAMASH_TOLERANCE_Z = 10.0; // Large Z tolerance
 
+  // Progress is mirrored to the DOM so automated tests can follow the game state
+  useEffect(() => {
+    document.body.dataset.litCandles = String(litCandleIds.length);
+  }, [litCandleIds]);
+
   useEffect(() => {
     if (shamashAttached && onWin) {
         onWin();

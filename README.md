@@ -9,9 +9,9 @@ Built with React 19, Vite, three.js / React Three Fiber, Tailwind CSS and MediaP
 
 ## Features
 
-- **Seven menorah styles**, selectable on the welcome screen and in the settings panel (the
+- **Eight menorah styles**, selectable on the welcome screen and in the settings panel (the
   choice is remembered): Realistic (default), Classic, Tech, Drones, Cyber, Head Systems & HMD,
-  and Kids. All styles share the same candle positions, so gameplay is identical.
+  Cannon Turret (each barrel fires when lit), and Kids. All styles share the same candle positions, so gameplay is identical.
 - **Realistic menorah** – fully procedural (no model downloads): lathe-turned polished brass lit
   by an HDR environment, wax that glows near the flame, GLSL shader flames, and a polished
   stone table with real-time reflections on capable devices.
@@ -61,7 +61,8 @@ Append `?quality=high` or `?quality=low` to the URL to pin the rendering quality
 
 ## How to play
 
-1. Allow camera access and choose a control mode (hands or face).
+1. Answer "which Hanukkah candle are you lighting?" (first night = 1 candle … eighth = 8),
+   then allow camera access and choose a control mode (hands or face).
 2. Hands: pinch thumb and index finger to hold the Shamash. Face: the Shamash follows your nose.
 3. Hold the flame on a wick for a moment to light each candle.
 4. The center holder is empty on purpose: the Shamash is the candle in your hand. When all

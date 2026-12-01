@@ -1,6 +1,6 @@
 import { SHAMASH_ID } from './layout';
 
-export const MENORAH_THEMES = ['realistic', 'classic', 'tech', 'drones', 'cyber', 'hmd', 'kids'] as const;
+export const MENORAH_THEMES = ['realistic', 'classic', 'tech', 'drones', 'cyber', 'hmd', 'turret', 'kids'] as const;
 export type MenorahTheme = (typeof MENORAH_THEMES)[number];
 export const DEFAULT_THEME: MenorahTheme = 'realistic';
 
@@ -14,6 +14,7 @@ export const THEME_ICONS: Record<MenorahTheme, string> = {
   drones: '🚁',
   cyber: '🛡️',
   hmd: '🥽',
+  turret: '💥',
   kids: '🧸',
 };
 
@@ -53,6 +54,9 @@ export const candleStyleFor = (theme: MenorahTheme, slotId: number): CandleStyle
         realistic: false, wax: '#d7dfd0', litWax: '#e8ffd8', wick: '#10140e',
         flame: '#7cff4d', flameEmissive: '#39ff14', flameCore: '#f4ffe8', light: '#5dff3a',
       };
+    case 'turret':
+      // The "candles" are gun barrels
+      return { realistic: false, wax: '#737d57', litWax: '#7d875f', wick: '#111', ...WARM_FLAME };
     case 'kids': {
       const color = slotId === SHAMASH_ID ? '#ffffff' : KIDS_COLORS[slotId % KIDS_COLORS.length];
       return { realistic: false, wax: color, litWax: color, wick: '#111', ...WARM_FLAME };
@@ -73,6 +77,7 @@ export const THEME_LABELS: Record<'he' | 'en', Record<MenorahTheme, string>> = {
     drones: 'רחפנים',
     cyber: 'סייבר',
     hmd: 'מערכות ראש ו-HMD',
+    turret: 'צריח תותחים',
     kids: 'לילדים',
   },
   en: {
@@ -82,6 +87,7 @@ export const THEME_LABELS: Record<'he' | 'en', Record<MenorahTheme, string>> = {
     drones: 'Drones',
     cyber: 'Cyber',
     hmd: 'Head Systems & HMD',
+    turret: 'Cannon Turret',
     kids: 'Kids',
   },
 };

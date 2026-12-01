@@ -128,11 +128,10 @@ async function startGame(page) {
 const dwellBadge = (page) => page.locator('.border-amber-500 span.font-mono');
 const winBanner = (page) => page.getByText('Happy Hanukkah!');
 
-// Move the fake hand and wait until a candle lights (its dwell countdown appears, then clears).
-async function lightAt(page, setPos, label) {
+// Move the fake hand and wait until the number of lit candles reaches `count`.
+async function lightAt(page, setPos, count, label) {
   await setPos();
-  await dwellBadge(page).first().waitFor({ state: 'visible', timeout: 15000 });
-  await dwellBadge(page).first().waitFor({ state: 'detached', timeout: 15000 });
+  await page.waitForFunction((n) => Number(document.body.dataset.litCandles) === n, count, { timeout: 30000 });
   ok(`lit ${label}`);
 }
 
@@ -181,7 +180,7 @@ async function handGame(browser) {
   // Default language is Hebrew (RTL); the realistic menorah is the default style
   check(await page.evaluate(() => document.documentElement.dir === 'rtl'), 'default language is Hebrew (RTL)');
   check(await page.locator('[data-theme="realistic"][aria-checked="true"]').count() === 1, 'realistic menorah selected by default');
-  check(await page.locator('[data-theme]').count() === 7, 'seven menorah styles offered');
+  check(await page.locator('[data-theme]').count() === 8, 'eight menorah styles offered');
 
   // "How does it work?" dialog: engineers <-> kids, in Hebrew and English
   await page.getByRole('button', { name: 'איך זה עובד?' }).click();
@@ -217,7 +216,7 @@ async function handGame(browser) {
   check(await dwellBadge(page).count() === 0, 'no lighting without a pinch');
 
   for (let i = 0; i < CANDLE_X.length; i++) {
-    await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP, true), `candle ${i + 1}/8`);
+    await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP, true), i + 1, `candle ${i + 1}/8`);
     if (i === 3) await shot(page, '2-hand-half-lit');
   }
   check(!(await winBanner(page).isVisible()), 'not won before the Shamash is placed');
@@ -244,15 +243,19 @@ async function faceGame(browser) {
   await page.getByRole('button', { name: 'Face' }).click();
   await page.getByRole('radio', { name: /Classic/ }).click();
   check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-theme') === 'classic'), 'style choice is saved');
+  // "Which candle are you lighting?" - second night
+  check(await page.locator('[data-night="8"][aria-checked="true"]').count() === 1, 'night question shown, 8th preselected');
+  await page.getByRole('radio', { name: 'Second (2)' }).click();
   await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
-  await page.keyboard.press('2'); // candle count shortcut
+  await page.getByText('Light 2 candles').waitFor({ state: 'visible', timeout: 10000 });
+  ok('chosen night sets the number of candles');
   await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
   ok('face tracker receives camera frames');
   check(await page.evaluate(() => window.__fake.handSends === 0), 'hand tracker not running in face mode');
 
   const set = (x, y) => page.evaluate((f) => { window.__fake.face = f; }, faceToImage(x, y));
   for (let i = 0; i < 2; i++) {
-    await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP), `candle ${i + 1}/2`);
+    await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP), i + 1, `candle ${i + 1}/2`);
   }
   await set(0, SHAMASH_HIT_Y - FLAME_TIP);
   await winBanner(page).waitFor({ state: 'visible', timeout: 20000 });
@@ -264,7 +267,7 @@ async function faceGame(browser) {
   await context.close();
 }
 
-const THEMES = ['realistic', 'classic', 'tech', 'drones', 'cyber', 'hmd', 'kids'];
+const THEMES = ['realistic', 'classic', 'tech', 'drones', 'cyber', 'hmd', 'turret', 'kids'];
 
 async function allThemes(browser) {
   console.log('\n[4] Every menorah style (1-candle game, full-quality rendering)');
@@ -274,8 +277,7 @@ async function allThemes(browser) {
     await page.keyboard.press('1');
     const set = (x, y, pinch) => page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImage(x, y), pinch });
     await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
-    await dwellBadge(page).first().waitFor({ state: 'visible', timeout: 30000 });
-    await dwellBadge(page).first().waitFor({ state: 'detached', timeout: 30000 });
+    await page.waitForFunction(() => Number(document.body.dataset.litCandles) === 1, null, { timeout: 30000 });
     await set(0, SHAMASH_HIT_Y - FLAME_TIP, true);
     await winBanner(page).waitFor({ state: 'visible', timeout: 30000 });
     await page.waitForTimeout(600);

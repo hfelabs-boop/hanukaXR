@@ -9,6 +9,11 @@ Built with React 19, Vite, three.js / React Three Fiber, Tailwind CSS and MediaP
 
 ## Features
 
+- **Two activities**, chosen on the first screen and switchable any time from the in-game
+  menu: light the menorah, or **eat a sufganiyah** - the doughnut follows your hand, and
+  opening and closing your mouth next to it takes a bite (hand + face tracking together).
+  Eight bites finish it: "Amazing! You saved 2000 calories".
+
 - **Eight menorah styles**, selectable on the welcome screen and in the settings panel (the
   choice is remembered): Realistic (default), Classic, Tech, Drones, Cyber, Head Systems & HMD,
   Cannon Turret (each barrel fires when lit), and Kids. All styles share the same candle positions, so gameplay is identical.
@@ -82,6 +87,8 @@ Keyboard: `1`–`8` number of candles, `R` reset, `S` show/hide timer, `H` show/
 | `components/themes.ts`, `MenorahStructures.tsx` | Menorah styles (names, colours, 3D structures) |
 | `components/RealisticMenorah.tsx` | Realistic brass menorah, wax candles, shader flames, table |
 | `components/quality.ts` | Device quality tiers |
+| `components/DonutGame.tsx`, `DonutTracker.tsx` | Sufganiyah game: bite-able doughnut model, hand + mouth tracking |
+| `components/Icons.tsx` | Line icons used across the UI |
 | `components/HowItWorks.tsx`, `ThemePicker.tsx`, `RotatePrompt.tsx` | Explanation dialog, style picker, rotate hint |
 | `components/HandManager.tsx`, `FaceManager.tsx`, `tracking.ts` | Webcam + MediaPipe tracking |
 | `components/UIOverlay.tsx` | 2D UI: welcome screen, settings, camera preview, texts (he/en) |

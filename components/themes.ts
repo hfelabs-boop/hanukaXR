@@ -7,17 +7,6 @@ export const DEFAULT_THEME: MenorahTheme = 'realistic';
 export const isMenorahTheme = (v: unknown): v is MenorahTheme =>
   typeof v === 'string' && (MENORAH_THEMES as readonly string[]).includes(v);
 
-export const THEME_ICONS: Record<MenorahTheme, string> = {
-  realistic: '✨',
-  classic: '🕎',
-  tech: '💻',
-  drones: '🚁',
-  cyber: '🛡️',
-  hmd: '🥽',
-  turret: '💥',
-  kids: '🧸',
-};
-
 export interface CandleStyle {
   /** Detailed wax candle with a shader flame (used by the realistic menorah). */
   realistic: boolean;

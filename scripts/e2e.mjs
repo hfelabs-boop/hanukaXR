@@ -14,6 +14,8 @@
  *   4. Every menorah style: a short game is played to the win in each one.
  *   5. Devices: phone portrait shows the rotate hint, phone landscape and tablet do not,
  *      and the game starts on each without layout overflow.
+ *   6. Sufganiyah game: a scripted hand and mouth eat the whole doughnut bite by bite, then
+ *      the menu is used to switch to the menorah.
  * Fails on any uncaught page error, console error or failed network request.
  *
  * Options: --skip-real (skip check 1, e.g. offline), --shots <dir> (save screenshots).
@@ -76,6 +78,14 @@ window.FaceMesh = class {
     window.__fake.faceSends++;
     const f = window.__fake.face;
     const pts = f ? Array.from({ length: 468 }, () => ({ x: f.nx, y: f.ny, z: 0 })) : null;
+    if (pts) {
+      // Mouth: lips (13 / 14) and corners (78 / 308); f.open = mouth wide open
+      const gap = f.open ? 0.02 : 0.002;
+      pts[13] = { x: f.nx, y: f.ny - gap, z: 0 };
+      pts[14] = { x: f.nx, y: f.ny + gap, z: 0 };
+      pts[78] = { x: f.nx - 0.03, y: f.ny, z: 0 };
+      pts[308] = { x: f.nx + 0.03, y: f.ny, z: 0 };
+    }
     this.cb({ image, multiFaceLandmarks: pts ? [pts] : [] });
   }
   close() { return Promise.resolve(); }
@@ -120,7 +130,10 @@ async function newPage(browser, { fakeMediapipe, theme, query = '', contextOptio
 
 const shot = async (page, name) => { if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, `${name}.png`) }); };
 
+const chooseMenorah = (page) => page.locator('[data-activity="menorah"]').click();
+
 async function startGame(page) {
+  if (await page.locator('[data-activity="menorah"]').count()) await chooseMenorah(page);
   await page.getByRole('button', { name: /EN/ }).click();
   await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
   await page.locator('#input_video').waitFor({ state: 'attached' });
@@ -178,7 +191,11 @@ async function handGame(browser) {
   console.log('\n[2] Full game in hand mode (scripted hand)');
   const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
 
-  // Default language is Hebrew (RTL); the realistic menorah is the default style
+  // Default language is Hebrew (RTL); the first screen asks what to do
+  check(await page.getByText('מה רוצים לעשות?').isVisible(), 'first screen asks what to do');
+  check(await page.locator('[data-activity]').count() === 2, 'two activities offered (sufganiyah / menorah)');
+  await shot(page, '2-activity-chooser');
+  await chooseMenorah(page);
   check(await page.evaluate(() => document.documentElement.dir === 'rtl'), 'default language is Hebrew (RTL)');
   check(await page.locator('[data-theme="realistic"][aria-checked="true"]').count() === 1, 'realistic menorah selected by default');
   check(await page.locator('[data-theme]').count() === 8, 'eight menorah styles offered');
@@ -247,6 +264,7 @@ async function handGame(browser) {
 async function faceGame(browser) {
   console.log('\n[3] Game in face mode with 2 candles (scripted face)');
   const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
+  await chooseMenorah(page);
   await page.getByRole('button', { name: /EN/ }).click();
   await page.getByRole('button', { name: 'Face' }).click();
   await page.getByRole('radio', { name: /Classic/ }).click();
@@ -341,6 +359,7 @@ async function devices(browser) {
       fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 390, height: 844 } },
     });
     await page.getByRole('button', { name: 'להמשיך בכל זאת במצב עומד' }).click();
+    await shot(page, '5-phone-portrait-chooser');
     check(!(await rotateHint(page).isVisible()), 'phone portrait: hint can be dismissed');
     await startGame(page);
     await page.evaluate(() => { window.__fake.hand = { lx: 0.5, ly: 0.9, pinch: false }; });
@@ -366,6 +385,60 @@ async function devices(browser) {
   }
 }
 
+async function donutGame(browser) {
+  console.log('\n[6] Sufganiyah game (scripted hand + mouth) and the activity menu');
+  const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
+  await page.getByRole('button', { name: /EN/ }).click();
+  await page.locator('[data-activity="donut"]').click();
+  await page.waitForTimeout(1200);
+  await shot(page, '6-donut-welcome');
+  await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
+  await page.waitForFunction(() => window.__fake.handSends > 0 && window.__fake.faceSends > 0, null, { timeout: 15000 });
+  ok('hand and face trackers both receive camera frames');
+  check(await page.getByText('We need to see both your face and your hand').isVisible(), 'warning while face / hand are not visible');
+
+  const setFace = (open) => page.evaluate((f) => { window.__fake.face = f; }, { nx: 0.5, ny: 0.45, open });
+  const setHand = (lx, ly) => page.evaluate((h) => { window.__fake.hand = h; }, { lx, ly, pinch: false });
+  const bitesNow = () => page.evaluate(() => Number(document.body.dataset.bites));
+  const chew = async () => { await setFace(true); await page.waitForTimeout(700); await setFace(false); await page.waitForTimeout(700); };
+
+  // Chewing with the sufganiyah far from the mouth must not count
+  await setFace(false);
+  await setHand(0.15, 0.8);
+  await page.waitForTimeout(1500);
+  await chew();
+  check(await bitesNow() === 0, 'no bite when the sufganiyah is away from the mouth');
+
+  // Bring the hand to the mouth and chew until it is gone
+  await setHand(0.5, 0.5);
+  await page.waitForTimeout(1500);
+  for (let i = 1; i <= 8; i++) {
+    await setFace(true);
+    await page.waitForTimeout(700);
+    await setFace(false);
+    await page.waitForFunction((n) => Number(document.body.dataset.bites) === n, i, { timeout: 20000 });
+    if (i === 3) { await page.waitForTimeout(400); await shot(page, '6-donut-3-bites'); }
+    if (i === 6) { await page.waitForTimeout(400); await shot(page, '6-donut-6-bites'); }
+  }
+  ok('8 bites taken by opening and closing the mouth next to the sufganiyah');
+  await page.getByText('Amazing! You saved 2000 calories').waitFor({ state: 'visible', timeout: 10000 });
+  ok('finish message: "Amazing! You saved 2000 calories"');
+  await page.waitForTimeout(600);
+  await shot(page, '6-donut-finished');
+
+  // Menu -> back to the first screen -> switch to the menorah
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByText('What would you like to do?').waitFor({ state: 'visible', timeout: 5000 });
+  ok('menu returns to the activity chooser');
+  check(await page.evaluate(() => !document.getElementById('input_video')), 'camera preview closed in the menu');
+  await startGame(page);
+  await page.getByText('Light 8 candles').waitFor({ state: 'visible', timeout: 10000 });
+  ok('switched from the sufganiyah to the menorah');
+
+  check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+  await context.close();
+}
+
 // ---- Main ---------------------------------------------------------------------------------------
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -382,11 +455,14 @@ try {
       '--enable-unsafe-swiftshader',
     ],
   });
-  if (!SKIP_REAL) await realMediapipe(browser);
-  await handGame(browser);
-  await faceGame(browser);
-  await allThemes(browser);
-  await devices(browser);
+  // --only <n> runs a single numbered section (handy while developing)
+  const onlyIdx = args.indexOf('--only');
+  const only = onlyIdx >= 0 ? Number(args[onlyIdx + 1]) : null;
+  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame];
+  for (let i = 0; i < sections.length; i++) {
+    if (only ? only !== i + 1 : i === 0 && SKIP_REAL) continue;
+    await sections[i](browser);
+  }
 } catch (err) {
   fail(`unexpected error: ${err?.stack || err}`);
 } finally {

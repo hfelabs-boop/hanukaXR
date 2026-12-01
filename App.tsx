@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { GameScene } from './components/GameScene';
 import { UIOverlay } from './components/UIOverlay';
 import { AudioContext as ThreeAudioContext } from 'three';
-import { GameStep } from './types';
+import { Activity, GameStep } from './types';
 import { MenorahTheme, DEFAULT_THEME, isMenorahTheme } from './components/themes';
 import { isWebGLAvailable } from './components/quality';
 import { RotatePrompt } from './components/RotatePrompt';
@@ -49,6 +49,10 @@ export default function App() {
   }, [menorahTheme]);
 
   const [webglSupported] = useState(isWebGLAvailable);
+
+  // First choice: what to do - light the menorah or eat a sufganiyah (null = not chosen yet)
+  const [activity, setActivity] = useState<Activity | null>(null);
+  const [bites, setBites] = useState(0);
 
   // Dwell Duration Settings (in seconds)
   const [lightingDuration, setLightingDuration] = useState(1);
@@ -142,10 +146,22 @@ export default function App() {
   };
 
   const handleReset = () => {
+    setBites(0);
     setGameResetKey(prev => prev + 1);
     setGameStartTime(Date.now());
     setIsWon(false);
     setIsHandDetected(false); // Reset detection status visually until updated by tracker
+  };
+
+  /** Back to the first screen to pick another activity. */
+  const handleMenu = () => {
+    setPermissionGranted(false); // unmounts the trackers, which releases the camera
+    setStep(GameStep.PERMISSION);
+    setActivity(null);
+    setIsWon(false);
+    setIsHandDetected(false);
+    setBites(0);
+    setGameResetKey(prev => prev + 1);
   };
 
   const handleWin = useCallback(() => {
@@ -205,6 +221,8 @@ export default function App() {
           trackingMode={trackingMode}
           faceSensitivityY={faceSensitivityY}
           theme={menorahTheme}
+          activity={activity}
+          onBiteProgress={setBites}
           // Calibration Props
           showHitAreas={showHitAreas}
           hitAreaOpacity={hitAreaOpacity}
@@ -242,6 +260,10 @@ export default function App() {
             setFaceSensitivityY={setFaceSensitivityY}
             menorahTheme={menorahTheme}
             setMenorahTheme={setMenorahTheme}
+            activity={activity}
+            setActivity={setActivity}
+            onMenu={handleMenu}
+            bites={bites}
             // Calibration Props
             showHitAreas={showHitAreas}
             setShowHitAreas={setShowHitAreas}

@@ -10,6 +10,9 @@ import { AudioSystem } from './AudioSystem';
 import { CAMERA_FOV, cameraPositionFor } from './layout';
 import { MenorahTheme, DEFAULT_THEME } from './themes';
 import { Quality, QualityContext, detectInitialQuality } from './quality';
+import { DonutTracker } from './DonutTracker';
+import { DonutGame, DonutPreview } from './DonutGame';
+import { Activity } from '../types';
 
 const ENV_MAP_URL = `${import.meta.env.BASE_URL}hdri/potsdamer_platz_1k.hdr`;
 
@@ -33,6 +36,9 @@ interface GameSceneProps {
   trackingMode?: 'hand' | 'face';
   faceSensitivityY?: number;
   theme?: MenorahTheme;
+  /** null = nothing chosen yet (the menorah is shown as a backdrop) */
+  activity?: Activity | null;
+  onBiteProgress?: (bites: number) => void;
   
   // Calibration
   showHitAreas?: boolean;
@@ -56,6 +62,8 @@ export const GameScene: React.FC<GameSceneProps> = ({
     trackingMode = 'hand',
     faceSensitivityY = 1.0,
     theme = DEFAULT_THEME,
+    activity = 'menorah',
+    onBiteProgress,
     showHitAreas,
     hitAreaOpacity,
     hitAreaRadius,
@@ -136,7 +144,8 @@ export const GameScene: React.FC<GameSceneProps> = ({
       {/* Game Content */}
       <Suspense fallback={null}>
         {/* Only show the static Menorah if we haven't started playing yet */}
-        {!permissionGranted && (
+        {!permissionGranted && activity === 'donut' && <DonutPreview />}
+        {!permissionGranted && activity !== 'donut' && (
           <group position={[0, -1, 0]}>
               <Menorah 
                 litCandleIds={[]} 
@@ -148,7 +157,14 @@ export const GameScene: React.FC<GameSceneProps> = ({
         )}
         
         {/* Logic Managers */}
-        {permissionGranted && (
+        {permissionGranted && activity === 'donut' && (
+          <>
+            <DonutTracker debugMode={debugMode} onStatusChange={onHandStatusChange} />
+            <DonutGame key={resetKey} onWin={handleWin} onProgress={onBiteProgress} />
+            <AudioSystem isWon={localIsWon} />
+          </>
+        )}
+        {permissionGranted && activity !== 'donut' && (
           <>
             {trackingMode === 'hand' ? (
                 <HandManager debugMode={debugMode} onHandStatusChange={onHandStatusChange} />

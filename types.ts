@@ -50,3 +50,5 @@ declare global {
     }
   }
 }
+/** What the player chose to do on the first screen. */
+export type Activity = 'menorah' | 'donut';

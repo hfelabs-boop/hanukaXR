@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { GameStep } from '../types';
+import { Activity, GameStep } from '../types';
+import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, PaletteIcon, QuestionIcon, ResetIcon } from './Icons';
+import { TOTAL_BITES } from './DonutGame';
 import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
@@ -29,6 +31,11 @@ interface UIOverlayProps {
   setFaceSensitivityY?: (v: number) => void;
   menorahTheme: MenorahTheme;
   setMenorahTheme: (theme: MenorahTheme) => void;
+  /** null = the player has not chosen what to do yet */
+  activity: Activity | null;
+  setActivity: (activity: Activity | null) => void;
+  onMenu: () => void;
+  bites?: number;
   
   // Calibration
   showHitAreas?: boolean;
@@ -88,6 +95,19 @@ interface TranslationStrings {
   menorahStyle: string;
   whichCandle: string;
   ordinals: string[];
+  chooseActivity: string;
+  actDonut: string;
+  actDonutSub: string;
+  actMenorah: string;
+  actMenorahSub: string;
+  donutTitle: string;
+  donutIntro: string;
+  donutSteps: string[];
+  donutWin: string;
+  donutLost: string;
+  bitesLabel: string;
+  menu: string;
+  backToMenu: string;
 }
 
 const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
@@ -152,6 +172,23 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     menorahStyle: "סגנון חנוכייה",
     whichCandle: "איזה נר של חנוכה מדליקים?",
     ordinals: ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שביעי", "שמיני"],
+    chooseActivity: "מה רוצים לעשות?",
+    actDonut: "לאכול סופגנייה",
+    actDonutSub: "נוגסים באוויר – בלי קלוריות",
+    actMenorah: "להדליק חנוכייה",
+    actMenorahSub: "מדליקים נרות עם היד או עם הראש",
+    donutTitle: "סופגנייה XR",
+    donutIntro: "המשחק משתמש במצלמה כדי לזהות את היד ואת הפה שלכם.",
+    donutSteps: [
+      "1. הרימו יד – הסופגנייה נמצאת אצלכם ביד ועוקבת אחריה.",
+      "2. קרבו אותה לפה, פתחו פה גדול – וסגרו כדי לנגוס.",
+      "3. המשיכו לנגוס וללעוס עד שהסופגנייה נגמרת!",
+    ],
+    donutWin: "מדהים! חסכתם 2000 קלוריות",
+    donutLost: "צריך לראות גם את הפנים וגם את היד",
+    bitesLabel: "ביסים",
+    menu: "תפריט",
+    backToMenu: "חזרה לתפריט",
   },
   en: {
     title: "Hanukkah XR - Virtual Hand-Tracking Menorah (VHTM)",
@@ -214,6 +251,23 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     menorahStyle: "Menorah Style",
     whichCandle: "Which Hanukkah candle are you lighting?",
     ordinals: ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"],
+    chooseActivity: "What would you like to do?",
+    actDonut: "Eat a sufganiyah",
+    actDonutSub: "Bite the air - zero calories",
+    actMenorah: "Light the menorah",
+    actMenorahSub: "Light candles with your hand or head",
+    donutTitle: "Sufganiyah XR",
+    donutIntro: "This game uses the camera to track your hand and your mouth.",
+    donutSteps: [
+      "1. Raise your hand - the sufganiyah is in your hand and follows it.",
+      "2. Bring it to your mouth, open wide - and close to take a bite.",
+      "3. Keep biting and chewing until it is all gone!",
+    ],
+    donutWin: "Amazing! You saved 2000 calories",
+    donutLost: "We need to see both your face and your hand",
+    bitesLabel: "Bites",
+    menu: "Menu",
+    backToMenu: "Back to menu",
   }
 };
 
@@ -286,6 +340,10 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     setFaceSensitivityY,
     menorahTheme,
     setMenorahTheme,
+    activity,
+    setActivity,
+    onMenu,
+    bites = 0,
     showHitAreas, setShowHitAreas,
     hitAreaOpacity, setHitAreaOpacity,
     hitAreaRadius, setHitAreaRadius,
@@ -295,6 +353,8 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 }) => {
   const t = TRANSLATIONS[lang];
   const isRTL = lang === 'he';
+  const isDonut = activity === 'donut';
+  const btn = 'inline-flex items-center gap-1 text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold';
   const stepsToUse = trackingMode === 'hand' ? t.stepsHand : t.stepsFace;
   const welcomeSubToUse = trackingMode === 'hand' ? t.welcomeSubHand : t.welcomeSubFace;
   const instructionsBodyToUse = trackingMode === 'hand' ? t.instructionsBodyHand : t.instructionsBodyFace;
@@ -422,7 +482,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             onClick={() => setIsHowOpen(true)}
             className="absolute top-4 left-4 px-3 py-1 rounded border text-sm bg-blue-900/50 text-blue-100 border-blue-400/40 hover:bg-blue-800/60 font-bold"
           >
-            ❓ {howItWorksLabel(lang)}
+            <QuestionIcon className="w-4 h-4 inline -mt-0.5" /> {howItWorksLabel(lang)}
           </button>
 
           {/* Language Selector */}
@@ -441,6 +501,62 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             </button>
           </div>
 
+          {/* ---------- Step 1: what do you want to do? ---------- */}
+          {activity === null && (
+            <>
+              <h1 className="text-3xl md:text-5xl font-bold mb-2 mt-10 text-amber-400 font-sans tracking-tight">{t.title}</h1>
+              <p className="text-xl md:text-3xl mb-6 text-gray-100 font-bold">{t.chooseActivity}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <button
+                  type="button"
+                  data-activity="donut"
+                  onClick={() => setActivity('donut')}
+                  className="group rounded-2xl border-2 border-pink-400/50 bg-gradient-to-b from-pink-500/20 to-slate-800 hover:border-pink-300 hover:from-pink-500/30 transition-all p-5 flex flex-col items-center gap-2"
+                >
+                  <DonutIcon className="w-20 h-20 text-pink-300 group-hover:scale-110 transition-transform" />
+                  <span className="text-xl md:text-2xl font-bold text-pink-200">{t.actDonut}</span>
+                  <span className="text-sm text-gray-300">{t.actDonutSub}</span>
+                </button>
+                <button
+                  type="button"
+                  data-activity="menorah"
+                  onClick={() => setActivity('menorah')}
+                  className="group rounded-2xl border-2 border-amber-400/50 bg-gradient-to-b from-amber-500/20 to-slate-800 hover:border-amber-300 hover:from-amber-500/30 transition-all p-5 flex flex-col items-center gap-2"
+                >
+                  <MenorahIcon className="w-20 h-20 text-amber-300 group-hover:scale-110 transition-transform" />
+                  <span className="text-xl md:text-2xl font-bold text-amber-200">{t.actMenorah}</span>
+                  <span className="text-sm text-gray-300">{t.actMenorahSub}</span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* ---------- Sufganiyah: short briefing ---------- */}
+          {activity === 'donut' && (
+            <>
+              <DonutIcon className="w-16 h-16 text-pink-300 mx-auto mt-10" />
+              <h1 className="text-3xl md:text-5xl font-bold mb-4 text-pink-300 font-sans tracking-tight">{t.donutTitle}</h1>
+              <p className="text-sm md:text-xl mb-4 font-semibold text-blue-200 bg-blue-900/30 p-2 rounded-lg inline-block">{t.donutIntro}</p>
+              <div className={`flex flex-col gap-2 md:gap-4 text-base md:text-lg text-gray-300 mb-6 md:mb-8 ${isRTL ? 'text-right' : 'text-left'} bg-black/20 p-4 rounded-lg`}>
+                {t.donutSteps.map((line, i) => (
+                  <p key={i}>{line}</p>
+                ))}
+              </div>
+              <button
+                onClick={onStart}
+                className="w-full py-3 md:py-4 text-lg md:text-xl bg-pink-500 hover:bg-pink-600 text-white font-bold rounded-xl transition-all transform hover:scale-105 shadow-[0_0_20px_rgba(236,72,153,0.4)]"
+              >
+                {t.startButton}
+              </button>
+          <button type="button" onClick={() => setActivity(null)} className="mt-4 text-sm text-gray-400 underline underline-offset-4 hover:text-white">
+            {t.backToMenu}
+          </button>
+            </>
+          )}
+
+          {/* ---------- Menorah: settings before lighting ---------- */}
+          {activity === 'menorah' && (
+            <>
           <h1 className="text-3xl md:text-5xl font-bold mb-4 mt-10 text-amber-400 font-sans tracking-tight">{t.title}</h1>
           <p className="text-lg md:text-2xl mb-2 text-gray-200">
             {t.welcome}
@@ -516,6 +632,11 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
           >
             {t.startButton}
           </button>
+          <button type="button" onClick={() => setActivity(null)} className="mt-4 text-sm text-gray-400 underline underline-offset-4 hover:text-white">
+            {t.backToMenu}
+          </button>
+            </>
+          )}
         </div>
       )}
 
@@ -556,7 +677,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                                 className="w-10 h-10 mb-1 landscape:w-6 landscape:h-6 landscape:mb-0 md:w-10 md:h-10 md:mb-1">
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
                             </svg>
-                            <span className="text-xl font-bold landscape:text-sm md:text-xl">{t.handLost}</span>
+                            <span className="text-xl font-bold landscape:text-sm md:text-xl">{isDonut ? t.donutLost : t.handLost}</span>
                         </div>
                     </div>
                 </div>
@@ -587,7 +708,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     className="h-6 md:h-8 bg-slate-800/90 cursor-move flex items-center justify-between px-2 touch-none"
                     onPointerDown={handleDragStart}
                 >
-                     <span className="text-[10px] md:text-xs text-gray-300 select-none">{t.cameraLabel} ({trackingMode === 'hand' ? t.modeHand : t.modeFace})</span>
+                     <span className="text-[10px] md:text-xs text-gray-300 select-none">{t.cameraLabel}{isDonut ? '' : ` (${trackingMode === 'hand' ? t.modeHand : t.modeFace})`}</span>
                      <button
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={() => setCamHidden(true)}
@@ -632,14 +753,22 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[60]">
                 <div className="animate-bounce">
                     <div className="bg-amber-500/90 backdrop-blur-md px-10 py-6 rounded-full border-4 border-amber-200 text-white font-bold text-4xl md:text-6xl shadow-[0_0_80px_rgba(245,158,11,1.0)] text-center w-max mx-auto">
-                        {t.winMessage}
+                        {isDonut ? t.donutWin : t.winMessage}
                     </div>
                 </div>
             </div>
             )}
 
+            {/* Bite counter (sufganiyah) */}
+            {isDonut && !isWon && (
+                <div className={`absolute top-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-none z-40 flex items-center gap-2 bg-black/70 border border-pink-400/50 rounded-full px-4 py-2 text-pink-200 font-bold text-lg`}>
+                    <DonutIcon className="w-6 h-6" />
+                    <span>{t.bitesLabel}: <span dir="ltr">{bites}/{TOTAL_BITES}</span></span>
+                </div>
+            )}
+
             {/* SETTINGS BUTTON & QUICK TOGGLES */}
-            <div className={`absolute top-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-auto z-50 flex flex-col gap-2 items-center`}>
+            <div className={`absolute top-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-auto z-50 flex flex-col gap-2 items-center ${isDonut ? 'hidden' : ''}`}>
                  {/* Main Settings Button */}
                  <button 
                     onClick={() => setIsSettingsOpen(!isSettingsOpen)}
@@ -693,13 +822,13 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                                 onClick={() => setTrackingMode('hand')} 
                                 className={`flex-1 py-2 rounded text-sm font-bold transition-all ${trackingMode === 'hand' ? 'bg-blue-500 text-white shadow-lg' : 'bg-slate-700 text-gray-400'}`}
                             >
-                                ✋ {t.modeHand}
+                                <HandIcon className="w-4 h-4 inline" /> {t.modeHand}
                             </button>
                             <button 
                                 onClick={() => setTrackingMode('face')} 
                                 className={`flex-1 py-2 rounded text-sm font-bold transition-all ${trackingMode === 'face' ? 'bg-blue-500 text-white shadow-lg' : 'bg-slate-700 text-gray-400'}`}
                             >
-                                👤 {t.modeFace}
+                                <FaceIcon className="w-4 h-4 inline" /> {t.modeFace}
                             </button>
                          </div>
                     </div>
@@ -874,10 +1003,13 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     : 'md:left-6 md:right-auto md:items-start md:landscape:left-6 md:landscape:right-auto md:landscape:items-start'}
             `}>
                 <div className="flex flex-wrap gap-2 mb-1 w-full md:w-auto justify-center md:justify-start landscape:justify-end md:landscape:justify-start">
-                    <button onClick={onReset} className="bg-red-500/80 hover:bg-red-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">{t.resetBtn}</button>
-                    <button onClick={onToggleDebug} className={`text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
-                    <button onClick={() => setIsHowOpen(true)} className="bg-blue-600/80 hover:bg-blue-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">❓ {howItWorksLabel(lang)}</button>
-                    <button onClick={() => setIsStyleOpen((v) => !v)} aria-expanded={isStyleOpen} className="bg-purple-600/80 hover:bg-purple-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">🎨 {t.menorahStyle}</button>
+                    <button onClick={onMenu} className={`${btn} bg-slate-700/90 hover:bg-slate-600 text-amber-300 border border-amber-500/40`}><MenuIcon className="w-4 h-4" /> {t.menu}</button>
+                    <button onClick={onReset} className={`${btn} bg-red-500/80 hover:bg-red-600 text-white`}><ResetIcon className="w-4 h-4" /> {t.resetBtn}</button>
+                    <button onClick={onToggleDebug} className={`${btn} ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
+                    <button onClick={() => setIsHowOpen(true)} className={`${btn} bg-blue-600/80 hover:bg-blue-600 text-white`}><QuestionIcon className="w-4 h-4" /> {howItWorksLabel(lang)}</button>
+                    {!isDonut && (
+                        <button onClick={() => setIsStyleOpen((v) => !v)} aria-expanded={isStyleOpen} className={`${btn} bg-purple-600/80 hover:bg-purple-600 text-white`}><PaletteIcon className="w-4 h-4" /> {t.menorahStyle}</button>
+                    )}
                 </div>
                 {/* Instruction text: only where there is room for it (hidden on phones, where the
                     same steps are shown on the welcome screen) */}
@@ -888,10 +1020,16 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     ${isRTL ? 'text-right' : 'text-left'}
                 `}>
                     <p className="font-bold text-amber-400 mb-1 2xl:mb-2 text-base 2xl:text-xl underline decoration-amber-500/50">{t.instructionsTitle}</p>
-                    <p>1. {instructionsBodyToUse[0]}</p>
-                    <p>2. {instructionsBodyToUse[1](lightingDuration)}</p>
-                    <p>3. {instructionsBodyToUse[2](targetCandleCount)}</p>
-                    <p>4. {instructionsBodyToUse[3](shamashDuration)}</p>
+                    {isDonut ? (
+                        t.donutSteps.map((line, i) => <p key={i}>{line}</p>)
+                    ) : (
+                        <>
+                            <p>1. {instructionsBodyToUse[0]}</p>
+                            <p>2. {instructionsBodyToUse[1](lightingDuration)}</p>
+                            <p>3. {instructionsBodyToUse[2](targetCandleCount)}</p>
+                            <p>4. {instructionsBodyToUse[3](shamashDuration)}</p>
+                        </>
+                    )}
                 </div>
             </div>
             

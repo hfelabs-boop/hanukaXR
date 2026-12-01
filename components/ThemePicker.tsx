@@ -1,5 +1,6 @@
 import React from 'react';
-import { MENORAH_THEMES, MenorahTheme, THEME_ICONS, THEME_LABELS } from './themes';
+import { MENORAH_THEMES, MenorahTheme, THEME_LABELS } from './themes';
+import { ThemeIcon } from './Icons';
 
 interface ThemePickerProps {
   value: MenorahTheme;
@@ -27,7 +28,7 @@ export const ThemePicker: React.FC<ThemePickerProps> = ({ value, onChange, lang,
               ? 'bg-amber-500/20 border-amber-500 text-amber-300'
               : 'bg-slate-800 border-slate-700 text-gray-400 hover:border-gray-500'}`}
         >
-          <span className={compact ? 'text-base' : 'text-xl md:text-2xl'} aria-hidden="true">{THEME_ICONS[theme]}</span>
+          <ThemeIcon theme={theme} className={compact ? 'w-5 h-5 shrink-0' : 'w-7 h-7 md:w-8 md:h-8 shrink-0'} />
           <span className="font-bold">{THEME_LABELS[lang][theme]}</span>
         </button>
       );

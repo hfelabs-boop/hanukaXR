@@ -13,6 +13,7 @@ import { Quality, QualityContext, detectInitialQuality } from './quality';
 import { DonutTracker } from './DonutTracker';
 import { DonutGame, DonutPreview } from './DonutGame';
 import { Activity } from '../types';
+import { RealHand } from './RealHand';
 
 const ENV_MAP_URL = `${import.meta.env.BASE_URL}hdri/potsdamer_platz_1k.hdr`;
 
@@ -160,6 +161,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
         {permissionGranted && activity === 'donut' && (
           <>
             <DonutTracker debugMode={debugMode} onStatusChange={onHandStatusChange} />
+
             <DonutGame key={resetKey} onWin={handleWin} onProgress={onBiteProgress} />
             <AudioSystem isWon={localIsWon} />
           </>
@@ -167,7 +169,12 @@ export const GameScene: React.FC<GameSceneProps> = ({
         {permissionGranted && activity !== 'donut' && (
           <>
             {trackingMode === 'hand' ? (
-                <HandManager debugMode={debugMode} onHandStatusChange={onHandStatusChange} />
+                <>
+                  <HandManager debugMode={debugMode} onHandStatusChange={onHandStatusChange} />
+                  <Suspense fallback={null}>
+                    <RealHand anchor="pinch" />
+                  </Suspense>
+                </>
             ) : (
                 <FaceManager debugMode={debugMode} onStatusChange={onHandStatusChange} sensitivityY={faceSensitivityY} />
             )}

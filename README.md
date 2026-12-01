@@ -10,9 +10,9 @@ Built with React 19, Vite, three.js / React Three Fiber, Tailwind CSS and MediaP
 ## Features
 
 - **Two activities**, chosen on the first screen and switchable any time from the in-game
-  menu: light the menorah, or **eat a sufganiyah** - the doughnut follows your hand, and
-  opening and closing your mouth next to it takes a bite (hand + face tracking together).
-  Eight bites finish it: "Amazing! You saved 2000 calories".
+  menu: light the menorah, or **eat a sufganiyah** - no need to hold it: opening and closing
+  your mouth takes a bite out of the side facing you, and it can be turned with the mouse or
+  a finger. Eight bites finish it: "Amazing! You saved 2000 calories".
 
 - **Eight menorah styles**, selectable on the welcome screen and in the settings panel (the
   choice is remembered): Realistic (default), Classic, Tech, Drones, Cyber, Head Systems & HMD,
@@ -96,6 +96,10 @@ Keyboard: `1`–`8` number of candles, `R` reset, `S` show/hide timer, `H` show/
 | `scripts/e2e.mjs` | End-to-end verification |
 
 ## Notes
+
+- In hand mode a rigged 3D hand mirrors the player's hand. The model is the WebXR
+  "generic-hand" from the immersive-web `webxr-input-profiles` project (MIT licence), stored in
+  `public/models/`; `components/RealHand.tsx` re-targets MediaPipe's 21 landmarks onto its bones.
 
 - MediaPipe scripts, WASM and models are loaded from `cdn.jsdelivr.net` at pinned versions
   (see `index.html` and `components/tracking.ts`), and the Fredoka font from Google Fonts, so

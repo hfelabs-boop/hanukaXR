@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { Billboard } from '@react-three/drei';
 import {
   AudioContext as ThreeAudioContext,
   CanvasTexture,
@@ -15,9 +16,9 @@ import { donutStore } from './DonutTracker';
 import { Confetti } from './Confetti';
 
 // =========================================================================================
-// Sufganiyah game: the doughnut follows the player's hand; bringing it to the mouth and
-// "chewing" (mouth open -> closed) takes a bite. Bites are carved out of the model in the
-// fragment shader, so no geometry has to be rebuilt.
+// Sufganiyah game: the doughnut floats in front of the player (it can be turned around with
+// the mouse or a finger); every "chew" (mouth open -> closed) takes a bite. Bites are carved
+// out of the model in the fragment shader, so no geometry has to be rebuilt.
 // =========================================================================================
 
 export const TOTAL_BITES = 8;
@@ -37,7 +38,6 @@ const BITE_SPHERES: [number, number, number, number][] = [
 // Mouth-open ratio (lip gap / mouth width) thresholds: open wide, then close to bite
 const MOUTH_OPEN = 0.32;
 const MOUTH_CLOSED = 0.14;
-const BITE_DISTANCE = 1.25; // how close (world units) the doughnut must be to the mouth
 
 // ----------------------------------- doughnut model -------------------------------------
 
@@ -121,7 +121,11 @@ const applyBiteShader = (shader: any, uniforms: BiteUniforms, showInterior: bool
   }
 };
 
-export const Sufganiyah: React.FC<{ biteCount?: number }> = ({ biteCount = 0 }) => {
+/** One bite: [x, y, z, radius] in doughnut-local space */
+export type Bite = [number, number, number, number];
+const NO_BITES: Bite[] = [];
+
+export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites = NO_BITES }) => {
   const groupRef = useRef<Group>(null);
   const uniforms = useMemo<BiteUniforms>(
     () => ({
@@ -131,7 +135,9 @@ export const Sufganiyah: React.FC<{ biteCount?: number }> = ({ biteCount = 0 }) 
     }),
     [],
   );
-  uniforms.uBiteCount.value = Math.min(biteCount, BITE_SPHERES.length);
+  const count = Math.min(bites.length, BITE_SPHERES.length);
+  for (let i = 0; i < count; i++) uniforms.uBites.value[i].set(...bites[i]);
+  uniforms.uBiteCount.value = count;
 
   useFrame(() => {
     if (!groupRef.current) return;
@@ -226,17 +232,18 @@ interface DonutGameProps {
   onProgress?: (bites: number) => void;
 }
 
-const IDLE_POSITION = new Vector3(0, 1.1, 0.3);
+const DONUT_POSITION: [number, number, number] = [0, 1.25, 0];
 
 export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   const donutRef = useRef<Group>(null);
-  const mouthRef = useRef<Mesh>(null);
-  const [bites, setBites] = useState(0);
+  const meterRef = useRef<Mesh>(null);
+  const [biteList, setBiteList] = useState<Bite[]>([]);
+  const bites = biteList.length;
   const bitesRef = useRef(0);
-  const armed = useRef(false); // mouth was opened wide next to the doughnut
+  const camLocal = useMemo(() => new Vector3(), []);
+  const armed = useRef(false); // mouth has been opened wide
   const lastBiteTime = useRef(0);
   const squash = useRef(0);
-  const target = useMemo(() => new Vector3(), []);
   const finished = bites >= TOTAL_BITES;
 
   // Progress is mirrored to the DOM so automated tests can follow the game state
@@ -250,50 +257,47 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   }, [finished, onWin]);
 
   useFrame((state, delta) => {
-    const { hand, mouth } = donutStore.current;
+    const { mouth } = donutStore.current;
     const donut = donutRef.current;
     const now = state.clock.getElapsedTime();
 
-    // Marker showing where the game "sees" the mouth: opens and closes with it
-    if (mouthRef.current) {
-      mouthRef.current.visible = mouth.present && bitesRef.current < TOTAL_BITES;
-      mouthRef.current.position.set(mouth.x, mouth.y, 0.6);
+    // "Mouth meter" under the sufganiyah: opens and closes with the player's mouth
+    if (meterRef.current) {
+      meterRef.current.visible = mouth.present && bitesRef.current < TOTAL_BITES;
       const open = Math.min(1, mouth.open / 0.6);
-      mouthRef.current.scale.set(1, 0.25 + open * 0.9, 1);
+      meterRef.current.scale.set(1, 0.2 + open * 1.0, 1);
     }
 
     if (!donut || bitesRef.current >= TOTAL_BITES) return;
 
-    // The doughnut sits in the hand; without a hand it waits in the middle, turning slowly
-    const frames = Math.min(delta, 0.25) * 60;
-    const smoothing = 1 - Math.pow(0.75, frames);
-    if (hand.present) {
-      target.set(hand.x, hand.y, 0.3);
-      donut.rotation.y += (0 - donut.rotation.y) * smoothing * 0.5;
-    } else {
-      target.copy(IDLE_POSITION);
-      donut.rotation.y += delta * 0.6;
-    }
-    donut.position.lerp(target, smoothing);
+    // The sufganiyah floats in the middle and bobs gently; the player can orbit around it
+    // with the mouse or a finger (OrbitControls in GameScene)
+    donut.position.y = DONUT_POSITION[1] + Math.sin(now * 1.3) * 0.05;
 
     // Little squash-and-stretch after every bite
     squash.current = Math.max(0, squash.current - delta * 4);
-    const s = 0.85 * (1 - 0.12 * Math.sin(squash.current * Math.PI));
-    donut.scale.set(0.85 + (0.85 - s), s, 0.85 + (0.85 - s));
+    const base = 1.25;
+    const s = base * (1 - 0.12 * Math.sin(squash.current * Math.PI));
+    donut.scale.set(base + (base - s), s, base + (base - s));
 
-    // Bite = mouth opened wide next to the doughnut, then closed
-    const near = hand.present && mouth.present && Math.hypot(donut.position.x - mouth.x, donut.position.y - mouth.y) < BITE_DISTANCE;
-    if (!near) {
+    // Bite = mouth opened wide, then closed
+    if (!mouth.present) {
       armed.current = false;
     } else if (mouth.open > MOUTH_OPEN) {
       armed.current = true;
     } else if (armed.current && mouth.open < MOUTH_CLOSED && now - lastBiteTime.current > 0.3) {
       armed.current = false;
       lastBiteTime.current = now;
+      // Take the bite out of the side facing the player: the bite pattern (which starts at
+      // +X) is turned around the doughnut's axis towards the camera
+      const [bx, by, bz, br] = BITE_SPHERES[Math.min(bitesRef.current, BITE_SPHERES.length - 1)];
+      donut.worldToLocal(camLocal.copy(state.camera.position));
+      const angle = Math.atan2(camLocal.z, camLocal.x);
+      const bite: Bite = [bx * Math.cos(angle) - bz * Math.sin(angle), by, bx * Math.sin(angle) + bz * Math.cos(angle), br];
       bitesRef.current += 1;
       squash.current = 1;
       playCrunch();
-      setBites(bitesRef.current);
+      setBiteList((list) => [...list, bite]);
     }
   });
 
@@ -303,16 +307,18 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
       <directionalLight position={[2, 5, 6]} intensity={0.7} />
 
       {!finished && (
-        <group ref={donutRef} position={IDLE_POSITION} rotation={[0.3, 0, 0]} scale={0.85}>
-          <Sufganiyah biteCount={bites} />
+        <group ref={donutRef} position={DONUT_POSITION} rotation={[0.3, 0.5, 0]} scale={1.25}>
+          <Sufganiyah bites={biteList} />
         </group>
       )}
 
-      {/* Mouth marker */}
-      <mesh ref={mouthRef} visible={false}>
-        <torusGeometry args={[0.42, 0.035, 10, 40]} />
-        <meshBasicMaterial color={[2.2, 0.5, 0.6]} toneMapped={false} transparent opacity={0.85} depthTest={false} />
-      </mesh>
+      {/* Mouth meter */}
+      <Billboard position={[0, -0.55, 0]}>
+        <mesh ref={meterRef} visible={false}>
+          <torusGeometry args={[0.3, 0.03, 10, 40]} />
+          <meshBasicMaterial color={[2.2, 0.5, 0.6]} toneMapped={false} transparent opacity={0.85} />
+        </mesh>
+      </Billboard>
 
       {finished && <Confetti />}
     </>

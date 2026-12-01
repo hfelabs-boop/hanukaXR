@@ -53,21 +53,29 @@ const faceToImage = (x, y) => ({ nx: 0.5 - x / (VP_W * 2.5), ny: 0.5 - y / (VP_H
 // ---- Fake MediaPipe (served instead of the CDN scripts) ---------------------------------
 const FAKE_MEDIAPIPE = `
 window.__fake = window.__fake || { hand: null, face: null, handSends: 0, faceSends: 0 };
+// Open-hand shape (21 landmarks, fingers up) in a 100x100 box; z = rough relative depth
+var HAND_SHAPE = [[50,92,0],[36,83,-1],[26,72,-2],[20,60,-3],[22,46,-4],[38,52,-1],[35,36,-2],[33,26,-3],[32,17,-4],[50,49,-1],[50,31,-2],[50,20,-3],[50,10,-4],[61,52,-1],[64,36,-2],[66,26,-3],[67,18,-4],[71,58,-1],[77,46,-2],[80,38,-3],[83,31,-4]];
 function makeHand(lx, ly, pinch) {
-  const pts = Array.from({ length: 21 }, () => ({ x: lx, y: ly, z: 0 }));
-  pts[0] = { x: lx, y: ly + 0.15, z: 0 };            // wrist below knuckle -> candle upright
-  pts[9] = { x: lx, y: ly, z: 0 };                   // middle-finger knuckle
-  const d = pinch ? 0.01 : 0.12;                     // half pinch distance
-  pts[4] = { x: lx - d, y: ly, z: 0 };               // thumb tip
-  pts[8] = { x: lx + d, y: ly, z: 0 };               // index tip
-  return pts;
+  const k = 0.0026;
+  const pts = HAND_SHAPE.map(([x, y, z]) => ({ x: x * k, y: y * k, z: z * 0.004 }));
+  if (pinch) {
+    // Thumb tip and index tip meet
+    const mx = (pts[4].x + pts[8].x) / 2, my = (pts[4].y + pts[8].y) / 2;
+    pts[3] = { x: (pts[2].x + mx) / 2, y: (pts[2].y + my) / 2, z: -0.02 };
+    pts[4] = { x: mx - 0.008, y: my, z: -0.03 };
+    pts[7] = { x: (pts[6].x + mx) / 2, y: (pts[6].y + my) / 2, z: -0.02 };
+    pts[8] = { x: mx + 0.008, y: my, z: -0.03 };
+  }
+  // Shift so the pinch point (between thumb tip and index tip) is at (lx, ly)
+  const ox = lx - (pts[4].x + pts[8].x) / 2, oy = ly - (pts[4].y + pts[8].y) / 2;
+  return pts.map((p) => ({ x: p.x + ox, y: p.y + oy, z: p.z }));
 }
 window.Hands = class {
   setOptions() {} onResults(cb) { this.cb = cb; }
   async send({ image }) {
     window.__fake.handSends++;
     const h = window.__fake.hand;
-    this.cb({ image, multiHandLandmarks: h ? [makeHand(h.lx, h.ly, h.pinch)] : [] });
+    this.cb({ image, multiHandLandmarks: h ? [makeHand(h.lx, h.ly, h.pinch)] : [], multiHandedness: h ? [{ label: 'Left' }] : [] });
   }
   close() { return Promise.resolve(); }
 };
@@ -386,41 +394,43 @@ async function devices(browser) {
 }
 
 async function donutGame(browser) {
-  console.log('\n[6] Sufganiyah game (scripted hand + mouth) and the activity menu');
+  console.log('\n[6] Sufganiyah game (scripted mouth) and the activity menu');
   const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
   await page.getByRole('button', { name: /EN/ }).click();
   await page.locator('[data-activity="donut"]').click();
   await page.waitForTimeout(1200);
   await shot(page, '6-donut-welcome');
   await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
-  await page.waitForFunction(() => window.__fake.handSends > 0 && window.__fake.faceSends > 0, null, { timeout: 15000 });
-  ok('hand and face trackers both receive camera frames');
-  check(await page.getByText('We need to see both your face and your hand').isVisible(), 'warning while face / hand are not visible');
+  await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
+  ok('face tracker receives camera frames');
+  check(await page.evaluate(() => window.__fake.handSends === 0), 'no hand tracking needed for the sufganiyah');
+  check(await page.getByText('We cannot see your face').isVisible(), 'warning while no face is visible');
 
   const setFace = (open) => page.evaluate((f) => { window.__fake.face = f; }, { nx: 0.5, ny: 0.45, open });
-  const setHand = (lx, ly) => page.evaluate((h) => { window.__fake.hand = h; }, { lx, ly, pinch: false });
   const bitesNow = () => page.evaluate(() => Number(document.body.dataset.bites));
-  const chew = async () => { await setFace(true); await page.waitForTimeout(700); await setFace(false); await page.waitForTimeout(700); };
 
-  // Chewing with the sufganiyah far from the mouth must not count
+  // A closed mouth does nothing
   await setFace(false);
-  await setHand(0.15, 0.8);
   await page.waitForTimeout(1500);
-  await chew();
-  check(await bitesNow() === 0, 'no bite when the sufganiyah is away from the mouth');
+  check(await bitesNow() === 0, 'no bite while the mouth stays closed');
 
-  // Bring the hand to the mouth and chew until it is gone
-  await setHand(0.5, 0.5);
-  await page.waitForTimeout(1500);
   for (let i = 1; i <= 8; i++) {
     await setFace(true);
     await page.waitForTimeout(700);
     await setFace(false);
     await page.waitForFunction((n) => Number(document.body.dataset.bites) === n, i, { timeout: 20000 });
     if (i === 3) { await page.waitForTimeout(400); await shot(page, '6-donut-3-bites'); }
+    if (i === 4) {
+      // Turn the sufganiyah with the mouse (drag on the scene); later bites follow the view
+      await page.mouse.move(640, 560);
+      await page.mouse.down();
+      await page.mouse.move(760, 550, { steps: 6 });
+      await page.mouse.up();
+      ok('dragging with the mouse turns the sufganiyah view');
+    }
     if (i === 6) { await page.waitForTimeout(400); await shot(page, '6-donut-6-bites'); }
   }
-  ok('8 bites taken by opening and closing the mouth next to the sufganiyah');
+  ok('8 bites taken by opening and closing the mouth');
   await page.getByText('Amazing! You saved 2000 calories').waitFor({ state: 'visible', timeout: 10000 });
   ok('finish message: "Amazing! You saved 2000 calories"');
   await page.waitForTimeout(600);

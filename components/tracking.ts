@@ -26,7 +26,39 @@ export const handStore = {
   } as HandData,
 };
 
+/**
+ * Raw hand pose for the 3D hand model: the 21 MediaPipe landmarks in normalized image
+ * coordinates (z = relative depth), which hand it is, and the camera image aspect ratio.
+ * Written by HandManager / DonutTracker, read every frame by RealHand.
+ */
+export interface HandPose {
+  present: boolean;
+  landmarks: Vector3[];
+  /** MediaPipe handedness label for the un-mirrored camera image */
+  label: 'Left' | 'Right';
+  aspect: number;
+}
+
+export const handPoseStore = {
+  current: { present: false, landmarks: [], label: 'Left', aspect: 4 / 3 } as HandPose,
+};
+
+export const setHandPose = (results: any, video: HTMLVideoElement) => {
+  const landmarks = results.multiHandLandmarks?.[0];
+  if (!landmarks) {
+    handPoseStore.current.present = false;
+    return;
+  }
+  handPoseStore.current = {
+    present: true,
+    landmarks,
+    label: results.multiHandedness?.[0]?.label === 'Right' ? 'Right' : 'Left',
+    aspect: video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3,
+  };
+};
+
 export const clearHandStore = () => {
+  handPoseStore.current.present = false;
   handStore.current = {
     present: false,
     x: 0,

@@ -7,6 +7,7 @@ import {
   clearHandStore,
   handStore,
   mediapipeAssetUrl,
+  setHandPose,
   startCameraLoop,
   syncCanvasToVideo,
 } from './tracking';
@@ -72,6 +73,7 @@ export const HandManager: React.FC<HandManagerProps> = ({ debugMode, onHandStatu
 
       const isDetected = !!(results.multiHandLandmarks && results.multiHandLandmarks.length > 0);
       reportStatus(isDetected);
+      setHandPose(results, video);
 
       // --- 2D Debug Drawing ---
       const canvas = document.getElementById('output_canvas') as HTMLCanvasElement | null;

@@ -14,7 +14,6 @@ import {
   Object3D,
   RepeatWrapping,
   SRGBColorSpace,
-  TubeGeometry,
   Vector2,
   Vector3,
   Vector4,
@@ -474,136 +473,9 @@ export const Plate: React.FC = () => {
   );
 };
 
-// ----------------------------------- jam & crumbs ---------------------------------------
-
-const JAM_COLOR = '#9a0b22';
-
-let jamFluid: MeshPhysicalMaterial | null = null;
-const getJamFluid = () =>
-  (jamFluid ??= new MeshPhysicalMaterial({
-    color: JAM_COLOR,
-    roughness: 0.06,
-    clearcoat: 1,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.7,
-  }));
-
-/**
- * One jam flow: a glossy trickle that runs down the outside of the doughnut from a bite,
- * a drop that swells at the bottom, falls, and splashes into a growing puddle on the plate.
- * Everything is in world space (`path` is the trickle's route, ending where the drop hangs).
- */
-export interface JamFlowSpec {
-  id: number;
-  path: Vector3[];
-  plateY: number;
-  delay: number;
-}
+// ----------------------------------- crumbs ---------------------------------------
 
 const GRAVITY = 9.8;
-
-export const JamFlow: React.FC<{ spec: JamFlowSpec }> = ({ spec }) => {
-  const trickleRef = useRef<Mesh>(null);
-  const neckRef = useRef<Mesh>(null);
-  const dropRef = useRef<Mesh>(null);
-  const puddleRef = useRef<Mesh>(null);
-  const t = useRef(-spec.delay);
-  const dropState = useRef({ y: 0, v: 0, cycle: 0 });
-
-  const trickle = useMemo(() => {
-    const curve = new CatmullRomCurve3(spec.path);
-    return new TubeGeometry(curve, 64, 0.045, 12, false);
-  }, [spec]);
-  useEffect(() => () => trickle.dispose(), [trickle]);
-
-  const end = spec.path[spec.path.length - 1];
-  const totalIndices = trickle.index ? trickle.index.count : 0;
-  const material = getJamFluid();
-
-  useFrame((_s, delta) => {
-    const dt = Math.min(delta, 0.05);
-    t.current += dt;
-    const time = t.current;
-    if (time < 0) {
-      if (trickleRef.current) trickleRef.current.visible = false;
-      return;
-    }
-    // 1. The trickle oozes out and runs down (~1.8 s): slow start, then gravity takes over
-    const run = Math.min(1, Math.pow(Math.min(time / 1.8, 1), 1.6));
-    if (trickleRef.current) {
-      trickleRef.current.visible = true;
-      // whole quads only (6 indices each, 12 per ring)
-      const rings = Math.floor(run * 64);
-      trickle.setDrawRange(0, Math.min(totalIndices, rings * 12 * 6));
-    }
-    if (!dropRef.current || !neckRef.current || !puddleRef.current) return;
-    if (run < 1) {
-      dropRef.current.visible = neckRef.current.visible = false;
-      return;
-    }
-
-    // 2. A drop swells at the end of the trickle, stretches, lets go and falls; repeats a few
-    //    times with less jam each time, while the puddle on the plate grows
-    const d = dropState.current;
-    const local = time - 1.8 - d.cycle * 2.2;
-    const cycles = 3;
-    if (d.cycle >= cycles) {
-      dropRef.current.visible = neckRef.current.visible = false;
-      return;
-    }
-    const size = 1 - d.cycle * 0.22;
-    if (local < 1.2) {
-      // swelling + stretching
-      const s = local / 1.2;
-      const r = (0.04 + 0.05 * s) * size;
-      const stretch = 0.04 + 0.16 * s * s;
-      dropRef.current.visible = neckRef.current.visible = true;
-      dropRef.current.position.set(end.x, end.y - stretch - r, end.z);
-      dropRef.current.scale.set(r, r * (1 + 0.5 * s), r);
-      neckRef.current.position.set(end.x, end.y - stretch / 2 - r * 0.3, end.z);
-      neckRef.current.scale.set(0.035 * size * (1 - 0.4 * s), stretch + r * 0.6, 0.035 * size * (1 - 0.4 * s));
-      d.y = dropRef.current.position.y;
-      d.v = 0;
-    } else {
-      // falling
-      neckRef.current.visible = false;
-      d.v += GRAVITY * 0.55 * dt;
-      d.y -= d.v * dt;
-      const r = 0.085 * size;
-      dropRef.current.position.set(end.x, d.y, end.z);
-      dropRef.current.scale.set(r * 0.85, r * 1.35, r * 0.85);
-      if (d.y - r < spec.plateY) {
-        d.cycle += 1;
-        dropRef.current.visible = false;
-        puddleRef.current.visible = true;
-      }
-    }
-  });
-
-  useFrame((_s, delta) => {
-    // Puddle grows after the first drop lands, and keeps spreading slowly
-    const p = puddleRef.current;
-    if (!p || !p.visible) return;
-    const target = 0.16 + dropState.current.cycle * 0.08;
-    const r = p.scale.x + (target - p.scale.x) * Math.min(1, delta * 3);
-    p.scale.set(r, r * 0.16, r * 0.85);
-  });
-
-  return (
-    <group dispose={null}>
-      <mesh ref={trickleRef} geometry={trickle} material={material} visible={false} castShadow />
-      <mesh ref={neckRef} material={material} visible={false}>
-        <cylinderGeometry args={[1, 0.6, 1, 10]} />
-      </mesh>
-      <mesh ref={dropRef} material={material} visible={false} castShadow>
-        <sphereGeometry args={[1, 20, 16]} />
-      </mesh>
-      <mesh ref={puddleRef} material={material} position={[end.x, spec.plateY, end.z]} scale={[0.001, 0.001, 0.001]} visible={false}>
-        <sphereGeometry args={[1, 32, 12]} />
-      </mesh>
-    </group>
-  );
-};
 
 const CRUMBS_PER_BITE = 14;
 const MAX_CRUMBS = 260;

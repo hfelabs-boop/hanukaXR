@@ -150,6 +150,18 @@ async function startGame(page) {
 const dwellBadge = (page) => page.locator('.border-amber-500 span.font-mono');
 const winBanner = (page) => page.getByText('Happy Hanukkah!');
 
+// The countdown badge must be fully visible (inside the viewport) while aiming at a target.
+// Evaluated inside the page on animation frames, so slow screenshots cannot make it vanish.
+const badgeInfo = async (page) => {
+  const handle = await page.waitForFunction(() => {
+    const el = document.querySelector('.border-amber-500 span.font-mono');
+    if (!el) return false;
+    const r = el.parentElement.getBoundingClientRect();
+    return { text: el.textContent, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+  }, null, { polling: 'raf', timeout: 20000 });
+  return handle.jsonValue();
+};
+
 // Move the fake hand and wait until the number of lit candles reaches `count`.
 async function lightAt(page, setPos, count, label) {
   await setPos();
@@ -258,6 +270,8 @@ async function handGame(browser) {
     requestAnimationFrame(tick);
   });
   let programsAfterFirst = 0;
+  await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
+  { const b = await badgeInfo(page); check(!!b && b.inside, `countdown feedback visible and on screen while aiming at a candle (${b?.text})`); }
   for (let i = 0; i < CANDLE_X.length; i++) {
     await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP, true), i + 1, `candle ${i + 1}/8`);
     if (i === 0) {
@@ -274,6 +288,7 @@ async function handGame(browser) {
 
   await page.evaluate(() => { window.__frames = []; });
   await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);
+  { const b = await badgeInfo(page); check(!!b && b.inside, `countdown feedback visible and on screen while placing the Shamash (${b?.text})`); }
   await winBanner(page).waitFor({ state: 'visible', timeout: 20000 });
   ok('Shamash placed -> "Happy Hanukkah!" shown');
   await page.waitForTimeout(1500);

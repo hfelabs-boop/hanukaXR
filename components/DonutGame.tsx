@@ -7,13 +7,12 @@ import { Confetti } from './Confetti';
 import { playAreaFor } from './layout';
 import { Table } from './RealisticMenorah';
 import { useQuality } from './quality';
-import { Bite, Crumbs, JamFlow, JamFlowSpec, MAX_BITES, PLATE_TOP, Plate, Sufganiyah } from './SufganiyahModel';
+import { Bite, Crumbs, MAX_BITES, PLATE_TOP, Plate, Sufganiyah } from './SufganiyahModel';
 
 // =========================================================================================
 // Sufganiyah game: a sufganiyah sits on a plate in front of the player (the view can be
 // turned with the mouse or a finger). The head aims a ring at it; every "chew" (mouth open
-// -> closed) takes a bite where the ring points. Bites that reach the jam core make the jam
-// ooze out, run down the side and drip onto the plate.
+// -> closed) takes a bite where the ring points; the cut shows the crumb and the jam core.
 // =========================================================================================
 
 const BITE_RADIUS = 0.5; // doughnut-local units (its radius is 1)
@@ -58,9 +57,6 @@ const VOLUME_SAMPLES: [number, number, number][] = (() => {
 
 const eatenFraction = (bites: Bite[]) =>
   VOLUME_SAMPLES.filter(([x, y, z]) => insideAnyBite(x, y, z, bites)).length / VOLUME_SAMPLES.length;
-
-/** Does this bite reach the jam core (an ellipsoid in the middle)? */
-const reachesJam = ([x, y, z, r]: Bite) => Math.hypot(x, y * 1.9, z) < 0.5 + r * 0.9;
 
 // --------------------------------------- scene layout ------------------------------------
 
@@ -157,7 +153,6 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   const aimRef = useRef<Group>(null);
   const ringRef = useRef<Mesh>(null);
   const [biteList, setBiteList] = useState<Bite[]>([]);
-  const [jamFlows, setJamFlows] = useState<JamFlowSpec[]>([]);
   const [crumbBursts, setCrumbBursts] = useState<{ id: number; origin: Vector3 }[]>([]);
   const biteListRef = useRef<Bite[]>([]);
   const armed = useRef(false); // mouth has been opened wide
@@ -182,64 +177,12 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   useEffect(() => {
     document.body.dataset.bites = String(biteList.length);
     document.body.dataset.eaten = String(percent);
-    document.body.dataset.jamFlows = String(jamFlows.length);
     onProgress?.(percent);
-  }, [biteList, percent, jamFlows, onProgress]);
+  }, [biteList, percent, onProgress]);
 
   useEffect(() => {
     if (finished) onWin?.();
   }, [finished, onWin]);
-
-  /**
-   * Jam oozing out of a bite, in world space: from where the cut meets the jam core, down
-   * over the cut face, out over the bite's lower lip, and down the outside of the doughnut.
-   */
-  const makeJamFlow = (bite: Bite, donut: Group, id: number): JamFlowSpec => {
-    const [bx, by, bz, r] = bite;
-    const c = new Vector3(bx, by, bz);
-    // Horizontal direction in which the bite opens to the outside
-    const out = new Vector3(bx, 0, bz);
-    if (out.lengthSq() < 0.0025) out.set(0, 0, 1);
-    out.normalize();
-    const side = new Vector3(-out.z, 0, out.x);
-    const wiggle = (Math.random() - 0.5) * 0.1;
-
-    const local: Vector3[] = [];
-    // 1. Over the cut face: on the bite sphere, from the point facing the core, swinging
-    //    down and outwards until it leaves the doughnut (the lower lip)
-    const toCore = c.clone().multiplyScalar(-1);
-    if (toCore.lengthSq() < 1e-4) toCore.set(0, 0, -1);
-    toCore.normalize();
-    const downOut = out.clone().multiplyScalar(0.6).add(new Vector3(0, -1, 0)).normalize();
-    let lipY = by - r * 0.6;
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14;
-      const w = toCore.clone().lerp(downOut, t).normalize();
-      const q = c.clone().addScaledVector(w, r * 0.97);
-      const inside = Math.hypot(q.x, q.z) <= radiusAt(q.y);
-      if (!inside) {
-        if (i > 0) lipY = local[local.length - 1].y;
-        break;
-      }
-      local.push(q);
-      lipY = q.y;
-    }
-    // 2. Down the outside, from the lip to just below the widest point
-    const endY = Math.min(-0.24, lipY - 0.12);
-    const steps = 7;
-    for (let i = 1; i <= steps; i++) {
-      const y = lipY + (endY - lipY) * (i / steps);
-      const rr = radiusAt(y) * 1.012 + 0.035;
-      const w = Math.sin(i * 0.9) * wiggle * (i / steps);
-      local.push(out.clone().multiplyScalar(rr).addScaledVector(side, w).setY(y));
-    }
-    // 3. The bead at the end hangs just off the bulge, so the drop falls clear of the doughnut
-    const outR = radiusAt(endY) + 0.1;
-    local.push(out.clone().multiplyScalar(outR).setY(endY - 0.07));
-
-    const path = local.map((q) => donut.localToWorld(q.clone()));
-    return { id, path, plateY: PLATE_SURFACE, delay: 0.15 };
-  };
 
   useFrame((state, delta) => {
     const { mouth } = donutStore.current;
@@ -307,10 +250,6 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
           playCrunch();
           setBiteList(biteListRef.current);
           setCrumbBursts((list) => [...list.slice(-12), { id, origin: donut.localToWorld(v.p.clone()) }]);
-          if (reachesJam(bite)) {
-            const flow = makeJamFlow(bite, donut, id);
-            setJamFlows((list) => [...list.slice(-7), flow]);
-          }
           break;
         }
       }
@@ -327,10 +266,7 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
         </group>
       )}
 
-      {/* Jam running out of bites, and crumbs on the plate */}
-      {jamFlows.map((flow) => (
-        <JamFlow key={flow.id} spec={flow} />
-      ))}
+      {/* Crumbs falling onto the plate */}
       <Crumbs bursts={crumbBursts} plateY={PLATE_SURFACE} />
 
       {/* Aim ring: where the next bite will be taken */}

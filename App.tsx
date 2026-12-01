@@ -55,9 +55,14 @@ export default function App() {
   const [bites, setBites] = useState(0);
 
   // Dwell Duration Settings (in seconds)
-  const [lightingDuration, setLightingDuration] = useState(1);
+  // `?dwell=<seconds>` / `?shamash=<seconds>` set the starting hold times (handy for testing)
+  const initialSeconds = (name: string, fallback: number) => {
+    const v = Number(new URLSearchParams(window.location.search).get(name));
+    return v >= 0.5 && v <= 60 ? v : fallback;
+  };
+  const [lightingDuration, setLightingDuration] = useState(() => initialSeconds('dwell', 1));
   // Default Shamash duration changed from 3 to 2 seconds
-  const [shamashDuration, setShamashDuration] = useState(2);
+  const [shamashDuration, setShamashDuration] = useState(() => initialSeconds('shamash', 2));
 
   // Calibration Settings
   const [showHitAreas, setShowHitAreas] = useState(false);

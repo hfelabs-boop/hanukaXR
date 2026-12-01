@@ -1,7 +1,23 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { GameScene } from './components/GameScene';
 import { UIOverlay } from './components/UIOverlay';
+import { AudioContext as ThreeAudioContext } from 'three';
 import { GameStep } from './types';
+import { MenorahTheme, DEFAULT_THEME, isMenorahTheme } from './components/themes';
+import { isWebGLAvailable } from './components/quality';
+import { RotatePrompt } from './components/RotatePrompt';
+
+const THEME_STORAGE_KEY = 'hanukkah-xr-theme';
+
+const loadSavedTheme = (): MenorahTheme => {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (isMenorahTheme(saved)) return saved;
+  } catch {
+    // storage unavailable (private mode etc.) - fall through to the default
+  }
+  return DEFAULT_THEME;
+};
 
 export default function App() {
   const [step, setStep] = useState<GameStep>(GameStep.LOADING);
@@ -21,6 +37,18 @@ export default function App() {
   
   // Language State
   const [lang, setLang] = useState<'he' | 'en'>('he');
+
+  // Menorah style (remembered between visits)
+  const [menorahTheme, setMenorahTheme] = useState<MenorahTheme>(loadSavedTheme);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, menorahTheme);
+    } catch {
+      // ignore
+    }
+  }, [menorahTheme]);
+
+  const [webglSupported] = useState(isWebGLAvailable);
 
   // Dwell Duration Settings (in seconds)
   const [lightingDuration, setLightingDuration] = useState(1);
@@ -59,6 +87,8 @@ export default function App() {
   // Keyboard listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+        // Leave browser shortcuts (Ctrl+R etc.) alone
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         const key = e.key.toLowerCase();
         
         // Number keys 1-8 for candle count
@@ -89,6 +119,16 @@ export default function App() {
       // Stop the stream immediately, we just wanted permission. 
       // The actual tracker component will start its own stream.
       stream.getTracks().forEach(track => track.stop());
+
+      // Unlock audio while we are still inside the click handler (required on iOS Safari),
+      // so the music can start later when the game is won without another tap.
+      try {
+        const ctx = ThreeAudioContext.getContext() as unknown as globalThis.AudioContext;
+        if (ctx.state === 'suspended') void ctx.resume();
+      } catch {
+        // no Web Audio - the game works without sound
+      }
+
       setPermissionGranted(true);
       setStep(GameStep.PLAYING);
       
@@ -145,7 +185,14 @@ export default function App() {
     <div className={`relative w-full h-full bg-slate-900 overflow-hidden font-sans ${lang === 'he' ? 'rtl' : 'ltr'}`}>
       {/* 3D Scene Layer - Always rendered now so Menorah is visible during loading */}
       <div className="absolute inset-0 z-0">
-        <GameScene 
+        {!webglSupported && (
+          <div className="absolute inset-0 flex items-center justify-center p-8 text-center text-amber-300 text-lg" dir={lang === 'he' ? 'rtl' : 'ltr'}>
+            {lang === 'he'
+              ? 'הדפדפן או המכשיר הזה אינו תומך בגרפיקה תלת־ממדית (WebGL). נסו דפדפן עדכני אחר.'
+              : 'This browser or device does not support 3D graphics (WebGL). Please try another up-to-date browser.'}
+          </div>
+        )}
+        {webglSupported && <GameScene 
           permissionGranted={permissionGranted} 
           resetKey={gameResetKey} 
           debugMode={debugMode}
@@ -157,6 +204,7 @@ export default function App() {
           onHandStatusChange={handleHandStatusChange}
           trackingMode={trackingMode}
           faceSensitivityY={faceSensitivityY}
+          theme={menorahTheme}
           // Calibration Props
           showHitAreas={showHitAreas}
           hitAreaOpacity={hitAreaOpacity}
@@ -164,7 +212,7 @@ export default function App() {
           shamashHitY={shamashHitY}
           candleHitHeight={candleHitHeight}
           dwellHeight={dwellHeight}
-        />
+        />}
       </div>
 
       {/* UI Overlay Layer */}
@@ -192,6 +240,8 @@ export default function App() {
             setTrackingMode={setTrackingMode}
             faceSensitivityY={faceSensitivityY}
             setFaceSensitivityY={setFaceSensitivityY}
+            menorahTheme={menorahTheme}
+            setMenorahTheme={setMenorahTheme}
             // Calibration Props
             showHitAreas={showHitAreas}
             setShowHitAreas={setShowHitAreas}
@@ -207,6 +257,9 @@ export default function App() {
             setDwellHeight={setDwellHeight}
         />
       </div>
+
+      {/* Phones held upright: ask to turn the device sideways */}
+      <RotatePrompt lang={lang} />
     </div>
   );
 }

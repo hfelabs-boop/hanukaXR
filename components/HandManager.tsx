@@ -10,6 +10,7 @@ import {
   startCameraLoop,
   syncCanvasToVideo,
 } from './tracking';
+import { playAreaFor } from './layout';
 
 // Re-exported for backwards compatibility (GameLogic / FaceManager import it from here).
 export { handStore };
@@ -35,14 +36,14 @@ interface HandManagerProps {
 }
 
 export const HandManager: React.FC<HandManagerProps> = ({ debugMode, onHandStatusChange }) => {
-  const viewport = useThree((state) => state.viewport);
+  const size = useThree((state) => state.size);
 
   // Values read inside the tracking callback are kept in refs so that changing them
   // (window resize, debug toggle) does not tear down and restart the camera + model.
-  const viewportRef = useRef(viewport);
+  const sizeRef = useRef(size);
   const debugRef = useRef(debugMode);
   const statusCallbackRef = useRef(onHandStatusChange);
-  viewportRef.current = viewport;
+  sizeRef.current = size;
   debugRef.current = debugMode;
   statusCallbackRef.current = onHandStatusChange;
 
@@ -105,7 +106,7 @@ export const HandManager: React.FC<HandManagerProps> = ({ debugMode, onHandStatu
 
       // Fixed Z Plane - Easier for 2D interaction
       const fixedZ = 0.3;
-      const vp = viewportRef.current;
+      const vp = playAreaFor(sizeRef.current.width, sizeRef.current.height);
 
       // Map normalized image XY to the 3D viewport (mirrored on X)
       const mapTo3D = (lx: number, ly: number): Vector3 => ({

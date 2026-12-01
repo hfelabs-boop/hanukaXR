@@ -5,6 +5,8 @@ import { Html } from '@react-three/drei';
 import { handStore } from './tracking';
 import { CandleGeometry, CANDLE_DATA, Menorah } from './Menorah';
 import { Confetti } from './Confetti';
+import { SHAMASH_ID } from './layout';
+import { MenorahTheme, DEFAULT_THEME, candleStyleFor } from './themes';
 
 interface GameLogicProps {
     onWin?: () => void;
@@ -12,6 +14,7 @@ interface GameLogicProps {
     lightingDuration?: number; // In seconds
     shamashDuration?: number; // In seconds
     onDwellUpdate?: (status: string | null) => void;
+    theme?: MenorahTheme;
     
     // Calibration
     showHitAreas?: boolean;
@@ -28,6 +31,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
     lightingDuration = 1, 
     shamashDuration = 3,
     onDwellUpdate,
+    theme = DEFAULT_THEME,
     showHitAreas = false,
     hitAreaOpacity = 0.3,
     hitAreaRadius = 0.25, // Updated default
@@ -85,7 +89,9 @@ export const GameLogic: React.FC<GameLogicProps> = ({
         // --- OPACITY & VISIBILITY FADE LOGIC ---
         const targetOpacity = isGripping ? 1 : 0;
         const fadeSpeed = isGripping ? 10 : 3;
-        currentOpacity.current = MathUtils.lerp(currentOpacity.current, targetOpacity, delta * fadeSpeed);
+        // Clamped: on slow devices delta * fadeSpeed can exceed 1, which would overshoot and
+        // make the candle flicker in and out (resetting the dwell timer) instead of fading
+        currentOpacity.current = MathUtils.lerp(currentOpacity.current, targetOpacity, Math.min(1, delta * fadeSpeed));
 
         cursorRef.current.visible = currentOpacity.current > 0.01;
         
@@ -106,9 +112,14 @@ export const GameLogic: React.FC<GameLogicProps> = ({
         }
 
         // --- POSITION SMOOTHING ---
+        // Frame-rate independent: equals the original 0.2 / 0.1 per frame at 60 fps, and
+        // stays just as responsive on devices that render slower.
+        const frames = Math.min(delta, 0.25) * 60;
+        const positionSmoothing = 1 - Math.pow(0.8, frames);
+        const rotationSmoothing = 1 - Math.pow(0.9, frames);
         if (hand.present) {
             targetPos.set(hand.x, hand.y, hand.z);
-            cursorRef.current.position.lerp(targetPos, 0.2);
+            cursorRef.current.position.lerp(targetPos, positionSmoothing);
 
             // --- ROTATION PHYSICS ---
             // Only perform rotation logic if we have hand landmarks (e.g. Hand Tracking Mode)
@@ -119,11 +130,11 @@ export const GameLogic: React.FC<GameLogicProps> = ({
                 handDirection.y += 0.5; 
                 handDirection.normalize();
                 targetQuaternion.setFromUnitVectors(upVector, handDirection);
-                cursorRef.current.quaternion.slerp(targetQuaternion, 0.1);
+                cursorRef.current.quaternion.slerp(targetQuaternion, rotationSmoothing);
             } else {
                  // Face mode or no landmarks: Reset rotation to upright over time
                  targetQuaternion.setFromUnitVectors(upVector, upVector);
-                 cursorRef.current.quaternion.slerp(targetQuaternion, 0.1);
+                 cursorRef.current.quaternion.slerp(targetQuaternion, rotationSmoothing);
             }
         }
 
@@ -232,6 +243,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
   });
 
   const allCandlesLit = litCandleIds.length >= targetCandleCount;
+  const heldCandleStyle = useMemo(() => candleStyleFor(theme, SHAMASH_ID), [theme]);
 
   return (
     <>
@@ -240,6 +252,8 @@ export const GameLogic: React.FC<GameLogicProps> = ({
             litCandleIds={litCandleIds} 
             shamashAttached={shamashAttached} 
             targetCandleCount={targetCandleCount}
+            theme={theme}
+            highlightShamashSpot={allCandlesLit}
         />
         
         {/* --- HIT AREA VISUALIZATIONS (DEBUG) --- */}
@@ -281,7 +295,8 @@ export const GameLogic: React.FC<GameLogicProps> = ({
 
       {/* User Cursor */}
       <group ref={cursorRef} visible={false}>
-           <CandleGeometry position={[0, -0.4, 0]} lit={true} />
+           {/* The candle in the player's hand IS the Shamash */}
+           <CandleGeometry position={[0, -0.4, 0]} lit={true} style={heldCandleStyle} />
            <pointLight intensity={0.5} distance={2} color="#ffaa00" />
       </group>
 

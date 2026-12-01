@@ -1,14 +1,24 @@
 import React, { Suspense, useState, useEffect, useCallback } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { OrbitControls, Environment, Stars, PerspectiveCamera } from '@react-three/drei';
+import { Canvas, useThree } from '@react-three/fiber';
+import { OrbitControls, Environment, Stars, PerspectiveCamera, PerformanceMonitor } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Menorah } from './Menorah';
 import { HandManager } from './HandManager';
 import { FaceManager } from './FaceManager';
 import { GameLogic } from './GameLogic';
 import { AudioSystem } from './AudioSystem';
+import { CAMERA_FOV, cameraPositionFor } from './layout';
+import { MenorahTheme, DEFAULT_THEME } from './themes';
+import { Quality, QualityContext, detectInitialQuality } from './quality';
 
 const ENV_MAP_URL = `${import.meta.env.BASE_URL}hdri/potsdamer_platz_1k.hdr`;
+
+/** Camera that backs away on tall (portrait) screens so the whole menorah stays in view. */
+const ResponsiveCamera: React.FC = () => {
+  const size = useThree((state) => state.size);
+  const position = cameraPositionFor(size.width / Math.max(size.height, 1));
+  return <PerspectiveCamera makeDefault position={position} fov={CAMERA_FOV} />;
+};
 
 interface GameSceneProps {
   permissionGranted: boolean;
@@ -22,6 +32,7 @@ interface GameSceneProps {
   onHandStatusChange?: (detected: boolean) => void;
   trackingMode?: 'hand' | 'face';
   faceSensitivityY?: number;
+  theme?: MenorahTheme;
   
   // Calibration
   showHitAreas?: boolean;
@@ -44,6 +55,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
     onHandStatusChange,
     trackingMode = 'hand',
     faceSensitivityY = 1.0,
+    theme = DEFAULT_THEME,
     showHitAreas,
     hitAreaOpacity,
     hitAreaRadius,
@@ -63,17 +75,39 @@ export const GameScene: React.FC<GameSceneProps> = ({
       onWin?.();
   }, [onWin]);
 
+  // Rendering quality: device guess first, then lowered automatically if the frame rate
+  // cannot keep up. `?quality=high|low` in the URL pins it (useful for testing).
+  const [forcedQuality] = useState<Quality | null>(() => {
+    const q = new URLSearchParams(window.location.search).get('quality');
+    return q === 'high' || q === 'low' ? q : null;
+  });
+  const [quality, setQuality] = useState<Quality>(() => forcedQuality ?? detectInitialQuality());
+  const [dprCap, setDprCap] = useState(quality === 'high' ? 1.75 : 1.25);
+  const isHigh = quality === 'high';
+
+  const handleDecline = () => {
+    // First step down: drop the expensive effects. If still struggling: render at 1x.
+    if (quality === 'low') {
+      setDprCap(1);
+    } else {
+      setQuality('low');
+      setDprCap(1.25);
+    }
+  };
+
   return (
-    <Canvas shadows dpr={[1, 1.5]}>
-      {/* Camera Setup - Zoomed in closer (Z: 6 instead of 8) */}
-      <PerspectiveCamera makeDefault position={[0, 2, 6]} fov={50} />
+    <Canvas shadows={isHigh} dpr={[1, dprCap]} gl={{ powerPreference: 'high-performance' }}>
+      <QualityContext.Provider value={quality}>
+      {!forcedQuality && <PerformanceMonitor onDecline={handleDecline} />}
+
+      <ResponsiveCamera />
       <OrbitControls 
         target={[0, 1, 0]} 
         enablePan={false} 
         minPolarAngle={Math.PI / 4} 
         maxPolarAngle={Math.PI / 2}
         minDistance={4}
-        maxDistance={12}
+        maxDistance={18}
         // Auto Rotate effect when game is won
         autoRotate={localIsWon}
         autoRotateSpeed={2.0}
@@ -81,16 +115,16 @@ export const GameScene: React.FC<GameSceneProps> = ({
 
       {/* Lighting & Environment */}
       <ambientLight intensity={0.2} />
-      <pointLight position={[10, 10, 10]} intensity={1} castShadow />
+      <pointLight position={[10, 10, 10]} intensity={1} castShadow={isHigh} shadow-mapSize={[1024, 1024]} shadow-bias={-0.0005} />
       <pointLight position={[-10, 5, -10]} intensity={0.5} color="blue" />
-      <Stars radius={100} depth={50} count={5000} factor={4} saturation={0} fade speed={1} />
+      <Stars radius={100} depth={50} count={isHigh ? 5000 : 2000} factor={4} saturation={0} fade speed={1} />
       {/* Self-hosted copy of drei's "city" preset HDR (avoids a runtime dependency on githack) */}
       <Suspense fallback={null}>
         <Environment files={ENV_MAP_URL} />
       </Suspense>
 
-      {/* Post Processing for Glow */}
-      <EffectComposer enableNormalPass={false}>
+      {/* Post Processing for Glow (MSAA is skipped on weak devices) */}
+      <EffectComposer enableNormalPass={false} multisampling={isHigh ? 4 : 0}>
         <Bloom 
             luminanceThreshold={1.5} 
             mipmapBlur 
@@ -108,6 +142,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
                 litCandleIds={[]} 
                 shamashAttached={false} 
                 targetCandleCount={targetCandleCount}
+                theme={theme}
               />
           </group>
         )}
@@ -129,6 +164,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
                 lightingDuration={lightingDuration}
                 shamashDuration={shamashDuration}
                 onDwellUpdate={onDwellUpdate}
+                theme={theme}
                 // Calibration
                 showHitAreas={showHitAreas}
                 hitAreaOpacity={hitAreaOpacity}
@@ -143,6 +179,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
           </>
         )}
       </Suspense>
+      </QualityContext.Provider>
     </Canvas>
   );
 };

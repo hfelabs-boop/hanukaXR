@@ -9,8 +9,12 @@
  *      frames in both control modes (needs network access to cdn.jsdelivr.net).
  *   2. Game logic (hand mode): MediaPipe is replaced by a scripted fake hand that pinches,
  *      lights all 8 candles and places the Shamash -> "Happy Hanukkah!" banner appears.
+ *      Also checks the "How does it work?" dialog and the Shamash target marker flow.
  *   3. Game logic (face mode): same with a scripted fake face and 2 candles.
- * Fails on any uncaught page error or console error.
+ *   4. Every menorah style: a short game is played to the win in each one.
+ *   5. Devices: phone portrait shows the rotate hint, phone landscape and tablet do not,
+ *      and the game starts on each without layout overflow.
+ * Fails on any uncaught page error, console error or failed network request.
  *
  * Options: --skip-real (skip check 1, e.g. offline), --shots <dir> (save screenshots).
  */
@@ -96,9 +100,10 @@ async function waitForServer(url, timeoutMs = 20000) {
   throw new Error(`Server did not start at ${url}`);
 }
 
-async function newPage(browser, { fakeMediapipe }) {
-  const context = await browser.newContext({ viewport: VIEW, permissions: ['camera'] });
+async function newPage(browser, { fakeMediapipe, theme, query = '', contextOptions = {} }) {
+  const context = await browser.newContext({ viewport: VIEW, permissions: ['camera'], ...contextOptions });
   const page = await context.newPage();
+  if (theme) await page.addInitScript((t) => localStorage.setItem('hanukkah-xr-theme', t), theme);
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error: ${m.text()}`); });
@@ -108,7 +113,7 @@ async function newPage(browser, { fakeMediapipe }) {
     await page.route(/@mediapipe\/(hands|face_mesh)@[^/]+\/(hands|face_mesh)\.js$/, (route) =>
       route.fulfill({ status: 200, contentType: 'application/javascript', body: FAKE_MEDIAPIPE }));
   }
-  await page.goto(BASE, { waitUntil: 'load' });
+  await page.goto(BASE + query, { waitUntil: 'load' });
   return { page, context, errors };
 }
 
@@ -172,7 +177,31 @@ async function realMediapipe(browser) {
 async function handGame(browser) {
   console.log('\n[2] Full game in hand mode (scripted hand)');
   const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
+
+  // Default language is Hebrew (RTL); the realistic menorah is the default style
+  check(await page.evaluate(() => document.documentElement.dir === 'rtl'), 'default language is Hebrew (RTL)');
+  check(await page.locator('[data-theme="realistic"][aria-checked="true"]').count() === 1, 'realistic menorah selected by default');
+  check(await page.locator('[data-theme]').count() === 7, 'seven menorah styles offered');
+
+  // "How does it work?" dialog: engineers <-> kids, in Hebrew and English
+  await page.getByRole('button', { name: 'איך זה עובד?' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor({ state: 'visible' });
+  check(await dialog.getByText('זיהוי נקודות ציון (Landmarks)').isVisible(), 'how-it-works: engineer explanation (Hebrew)');
+  await dialog.getByRole('tab', { name: /לילדים/ }).click();
+  check(await dialog.getByText('המצלמה היא העיניים של המחשב').isVisible(), 'how-it-works: kids explanation (Hebrew)');
+  await shot(page, '2-how-it-works-kids-he');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  ok('how-it-works: Escape closes the dialog');
+
   await startGame(page);
+  await page.getByRole('button', { name: /How does it work/ }).click();
+  check(await dialog.getByText('Landmark detection').isVisible(), 'how-it-works: available in-game (English, engineers)');
+  await shot(page, '2-how-it-works-engineers-en');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.waitFor({ state: 'detached' });
+
   await page.waitForFunction(() => window.__fake.handSends > 0, null, { timeout: 15000 });
   ok('tracker receives camera frames');
   check(await page.getByText('We cannot detect you').isVisible(), '"no hand" warning shown before a hand appears');
@@ -213,6 +242,8 @@ async function faceGame(browser) {
   const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
   await page.getByRole('button', { name: /EN/ }).click();
   await page.getByRole('button', { name: 'Face' }).click();
+  await page.getByRole('radio', { name: /Classic/ }).click();
+  check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-theme') === 'classic'), 'style choice is saved');
   await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
   await page.keyboard.press('2'); // candle count shortcut
   await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
@@ -231,6 +262,98 @@ async function faceGame(browser) {
 
   check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
   await context.close();
+}
+
+const THEMES = ['realistic', 'classic', 'tech', 'drones', 'cyber', 'hmd', 'kids'];
+
+async function allThemes(browser) {
+  console.log('\n[4] Every menorah style (1-candle game, full-quality rendering)');
+  for (const theme of THEMES) {
+    const { page, context, errors } = await newPage(browser, { fakeMediapipe: true, theme, query: '?quality=high' });
+    await startGame(page);
+    await page.keyboard.press('1');
+    const set = (x, y, pinch) => page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImage(x, y), pinch });
+    await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
+    await dwellBadge(page).first().waitFor({ state: 'visible', timeout: 30000 });
+    await dwellBadge(page).first().waitFor({ state: 'detached', timeout: 30000 });
+    await set(0, SHAMASH_HIT_Y - FLAME_TIP, true);
+    await winBanner(page).waitFor({ state: 'visible', timeout: 30000 });
+    await page.waitForTimeout(600);
+    await shot(page, `4-theme-${theme}`);
+    check(errors.length === 0, `${theme}: played to the win, no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+    await context.close();
+  }
+
+  // Switching style mid-game from the settings panel keeps the game running
+  const { page, context, errors } = await newPage(browser, { fakeMediapipe: true, query: '?quality=low' });
+  await startGame(page);
+  await page.getByTitle('Settings').click();
+  for (const theme of THEMES) {
+    await page.locator(`[data-theme="${theme}"]`).last().click();
+    await page.waitForTimeout(400);
+  }
+  check(errors.length === 0, `switching through all styles in settings, no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+  await context.close();
+}
+
+async function devices(browser) {
+  console.log('\n[5] Phones and tablets');
+  const rotateHint = (page) => page.getByText('סובבו את הטלפון הצידה');
+  const noOverflow = (page) => page.evaluate(() =>
+    document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight);
+  const mobile = { isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
+
+  // Phone, portrait -> rotate hint; rotating to landscape removes it
+  {
+    const { page, context, errors } = await newPage(browser, {
+      fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 390, height: 844 } },
+    });
+    check(await rotateHint(page).isVisible(), 'phone portrait: rotate hint shown');
+    await shot(page, '5-phone-portrait');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await rotateHint(page).waitFor({ state: 'hidden', timeout: 5000 });
+    ok('phone landscape: rotate hint gone');
+    await shot(page, '5-phone-landscape-welcome');
+    await startGame(page);
+    await page.waitForFunction(() => window.__fake.handSends > 0, null, { timeout: 15000 });
+    const set = (x, y, pinch) => page.evaluate((h) => { window.__fake.hand = h; }, { lx: 0.5, ly: 0.9, pinch });
+    await set();
+    await page.waitForTimeout(1500);
+    await shot(page, '5-phone-landscape-game');
+    check(await noOverflow(page), 'phone landscape: game fits the screen');
+    check(errors.length === 0, `phone: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+    await context.close();
+  }
+
+  // Phone, portrait, "continue anyway": whole menorah still fits (camera backs away)
+  {
+    const { page, context, errors } = await newPage(browser, {
+      fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 390, height: 844 } },
+    });
+    await page.getByRole('button', { name: 'להמשיך בכל זאת במצב עומד' }).click();
+    check(!(await rotateHint(page).isVisible()), 'phone portrait: hint can be dismissed');
+    await startGame(page);
+    await page.evaluate(() => { window.__fake.hand = { lx: 0.5, ly: 0.9, pinch: false }; });
+    await page.waitForTimeout(1500);
+    await shot(page, '5-phone-portrait-game');
+    check(errors.length === 0, `phone portrait game: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+    await context.close();
+  }
+
+  // Tablet, portrait -> no hint
+  {
+    const { page, context, errors } = await newPage(browser, {
+      fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 820, height: 1180 } },
+    });
+    check(!(await rotateHint(page).isVisible()), 'tablet portrait: no rotate hint');
+    await startGame(page);
+    await page.evaluate(() => { window.__fake.hand = { lx: 0.5, ly: 0.9, pinch: false }; });
+    await page.waitForTimeout(1500);
+    await shot(page, '5-tablet-portrait-game');
+    check(await noOverflow(page), 'tablet: game fits the screen');
+    check(errors.length === 0, `tablet: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+    await context.close();
+  }
 }
 
 // ---- Main ---------------------------------------------------------------------------------------
@@ -252,6 +375,8 @@ try {
   if (!SKIP_REAL) await realMediapipe(browser);
   await handGame(browser);
   await faceGame(browser);
+  await allThemes(browser);
+  await devices(browser);
 } catch (err) {
   fail(`unexpected error: ${err?.stack || err}`);
 } finally {

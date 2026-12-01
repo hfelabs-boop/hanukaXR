@@ -1,5 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GameStep } from '../types';
+import { MenorahTheme } from './themes';
+import { ThemePicker } from './ThemePicker';
+import { HowItWorks, howItWorksLabel } from './HowItWorks';
 
 interface UIOverlayProps {
   step: GameStep;
@@ -24,6 +27,8 @@ interface UIOverlayProps {
   setTrackingMode: (mode: 'hand' | 'face') => void;
   faceSensitivityY?: number;
   setFaceSensitivityY?: (v: number) => void;
+  menorahTheme: MenorahTheme;
+  setMenorahTheme: (theme: MenorahTheme) => void;
   
   // Calibration
   showHitAreas?: boolean;
@@ -79,6 +84,8 @@ interface TranslationStrings {
   modeFace: string;
   faceSensY: string;
   chooseMode: string;
+  chooseMenorah: string;
+  menorahStyle: string;
 }
 
 const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
@@ -90,12 +97,12 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     stepsHand: [
       "1. עשו תנועת \"צביטה\" (Pinch) כדי להחזיק נר.",
       "2. הצמידו את הלהבה לפתיל הנר כדי להדליק.",
-      "3. לסיום, הניחו את השמש במרכז החנוכייה."
+      "3. השמש נמצא אצלכם ביד – לסיום, הניחו אותו במקומו במרכז החנוכייה."
     ],
     stepsFace: [
       "1. הזיזו את הראש כדי לשלוט בסמן (הנר אחוז תמיד).",
       "2. עמדו מעל פתיל הנר והמתינו כדי להדליק.",
-      "3. לסיום, עמדו במרכז החנוכייה כדי להניח את השמש."
+      "3. השמש נמצא אצלכם – לסיום, עמדו מעל מקומו במרכז החנוכייה כדי להניח אותו."
     ],
     startButton: "תנו גישה למצלמה כדי להתחיל",
     holdSteady: "להחזיק יציב",
@@ -139,6 +146,8 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     modeFace: "פנים",
     faceSensY: "רגישות גובה (פנים)",
     chooseMode: "בחר שיטת שליטה:",
+    chooseMenorah: "בחרו חנוכייה:",
+    menorahStyle: "סגנון חנוכייה",
   },
   en: {
     title: "Hanukkah XR - Virtual Hand-Tracking Menorah (VHTM)",
@@ -148,12 +157,12 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     stepsHand: [
       "1. Use a \"Pinch\" gesture to hold the candle.",
       "2. Touch the flame to the wick to light it.",
-      "3. Finally, place the Shamash in the center."
+      "3. You are holding the Shamash - finally, place it in its holder at the center."
     ],
     stepsFace: [
       "1. Move your head to control the cursor (always held).",
       "2. Hover over the wick to light it.",
-      "3. Finally, hover in the center to place the Shamash."
+      "3. You are holding the Shamash - finally, hover over its holder at the center to place it."
     ],
     startButton: "Enable Camera Access to Start",
     holdSteady: "Hold Steady",
@@ -197,6 +206,8 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     modeFace: "Face",
     faceSensY: "Vertical Sensitivity (Face)",
     chooseMode: "Choose Control Mode:",
+    chooseMenorah: "Choose a menorah:",
+    menorahStyle: "Menorah Style",
   }
 };
 
@@ -267,6 +278,8 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     setTrackingMode,
     faceSensitivityY,
     setFaceSensitivityY,
+    menorahTheme,
+    setMenorahTheme,
     showHitAreas, setShowHitAreas,
     hitAreaOpacity, setHitAreaOpacity,
     hitAreaRadius, setHitAreaRadius,
@@ -291,39 +304,56 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   // --- Settings Menu State ---
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  // Initialize camera position
+  // --- "How does it work?" dialog ---
+  const [isHowOpen, setIsHowOpen] = useState(false);
+  const closeHow = useCallback(() => setIsHowOpen(false), []);
+
+  // Default camera-window placement for the current screen. Re-applied when the game starts,
+  // the screen is resized / rotated or the language (layout direction) changes - until the
+  // user moves or resizes the window themselves.
+  const camCustomized = useRef(false);
   useEffect(() => {
-    if (window.innerWidth > 768) {
-        // Desktop: Bottom Right, with some padding
-        const dW = 350;
-        const dH = 250;
-        
-        setCamSize({ w: dW, h: dH });
-        setCamPos({ 
-            x: window.innerWidth - dW - 30, 
-            y: window.innerHeight - dH - 30 
-        });
-    } else {
-         // Mobile: Place Camera at Top Opposite to Settings button to avoid overlap
-         // Settings button logic is: isRTL ? 'left-4' : 'right-4'
-         const isRTLInitial = lang === 'he';
-         
-         if (isRTLInitial) {
-             // Settings is Left, Put Camera Top Right
-             setCamPos({ x: window.innerWidth - 130, y: 10 });
-         } else {
-             // Settings is Right, Put Camera Top Left
-             setCamPos({ x: 10, y: 10 });
-         }
-         
-         setCamSize({ w: 120, h: 90 });
-    }
-  }, []); // Run once on mount
+    if (step !== GameStep.PLAYING) return;
+
+    const place = () => {
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      if (camCustomized.current) {
+        // Keep a user-positioned window reachable after a resize / rotation
+        setCamPos((pos) => ({
+          x: Math.min(Math.max(pos.x, 0), Math.max(0, W - 60)),
+          y: Math.min(Math.max(pos.y, 0), Math.max(0, H - 30)),
+        }));
+        return;
+      }
+      if (H <= 500) {
+        // Phone, landscape: small, bottom right (the timer lives bottom left)
+        const w = 150, h = 112;
+        setCamSize({ w, h });
+        setCamPos({ x: W - w - 10, y: H - h - 10 });
+      } else if (W > 768) {
+        // Desktop / tablet: bottom right, with some padding
+        const w = 350, h = 250;
+        setCamSize({ w, h });
+        setCamPos({ x: W - w - 30, y: H - h - 30 });
+      } else {
+        // Phone, portrait: top corner opposite the settings button
+        const w = 120, h = 90;
+        setCamSize({ w, h });
+        setCamPos({ x: isRTL ? W - w - 10 : 10, y: 10 });
+      }
+    };
+
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [step, isRTL]);
 
   // --- Dragging / Resizing Logic (pointer events: works for mouse, touch and pen) ---
   const handleDragStart = (e: React.PointerEvent) => {
     if (camHidden) return;
     e.preventDefault();
+    camCustomized.current = true;
     setIsDragging(true);
     setDragOffset({
         x: e.clientX - camPos.x,
@@ -334,6 +364,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   const handleResizeStart = (e: React.PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      camCustomized.current = true;
       setIsResizing(true);
   };
 
@@ -376,6 +407,15 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
       {step === GameStep.PERMISSION && (
         <div className="bg-slate-800/90 backdrop-blur-md p-6 md:p-10 rounded-2xl shadow-2xl border border-slate-600 w-full max-w-2xl pointer-events-auto relative mx-4 max-h-[90vh] overflow-y-auto">
           
+          {/* How does it work? */}
+          <button
+            type="button"
+            onClick={() => setIsHowOpen(true)}
+            className="absolute top-4 left-4 px-3 py-1 rounded border text-sm bg-blue-900/50 text-blue-100 border-blue-400/40 hover:bg-blue-800/60 font-bold"
+          >
+            ❓ {howItWorksLabel(lang)}
+          </button>
+
           {/* Language Selector */}
           <div className="absolute top-4 right-4 flex gap-2">
             <button 
@@ -392,7 +432,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             </button>
           </div>
 
-          <h1 className="text-3xl md:text-5xl font-bold mb-4 mt-8 md:mt-2 text-amber-400 font-sans tracking-tight">{t.title}</h1>
+          <h1 className="text-3xl md:text-5xl font-bold mb-4 mt-10 text-amber-400 font-sans tracking-tight">{t.title}</h1>
           <p className="text-lg md:text-2xl mb-2 text-gray-200">
             {t.welcome}
           </p>
@@ -420,6 +460,12 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                       <span className="font-bold">{t.modeFace}</span>
                   </button>
               </div>
+          </div>
+
+          {/* Menorah style */}
+          <div className="mb-6 bg-slate-700/50 p-4 rounded-xl border border-slate-600">
+              <p className="text-sm text-gray-400 mb-3 uppercase tracking-wider font-bold">{t.chooseMenorah}</p>
+              <ThemePicker value={menorahTheme} onChange={setMenorahTheme} lang={lang} />
           </div>
 
           <p className="text-sm md:text-xl mb-4 font-semibold text-blue-200 bg-blue-900/30 p-2 rounded-lg inline-block">
@@ -542,7 +588,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                 // Minimized Camera Button
                 <button
                     onClick={() => setCamHidden(false)}
-                    className={`absolute bottom-24 landscape:bottom-4 ${isRTL ? 'left-4' : 'right-4'} pointer-events-auto bg-slate-800/80 text-amber-400 p-2 rounded-lg border border-amber-500/30 shadow-lg text-xs hover:bg-slate-700 transition z-40`}
+                    className={`absolute bottom-24 landscape:bottom-4 md:bottom-4 right-4 pointer-events-auto bg-slate-800/80 text-amber-400 p-2 rounded-lg border border-amber-500/30 shadow-lg text-xs hover:bg-slate-700 transition z-40`}
                 >
                     {t.showCam}
                 </button>
@@ -623,6 +669,12 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                                 👤 {t.modeFace}
                             </button>
                          </div>
+                    </div>
+
+                    {/* Menorah style */}
+                    <div className="flex flex-col gap-2">
+                         <span className="text-sm text-gray-300 font-bold text-start">{t.menorahStyle}</span>
+                         <ThemePicker value={menorahTheme} onChange={setMenorahTheme} lang={lang} compact />
                     </div>
 
                     {/* Row 1: Candle Count */}
@@ -776,31 +828,36 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                 /* Mobile Landscape: Bottom Right */
                 landscape:bottom-4 landscape:right-4 landscape:left-auto landscape:items-end landscape:w-auto landscape:max-w-[220px]
                 
-                /* Desktop: Top aligned, side specific (Restoring original logic) */
-                md:bottom-auto md:top-6 md:w-auto md:max-w-sm md:mx-0
-                md:landscape:bottom-auto md:landscape:top-6 md:landscape:w-auto md:landscape:max-w-sm
+                /* Desktop: Top aligned, side specific. Kept narrow below 2xl so it does not
+                   cover the outer candles of the menorah */
+                md:bottom-auto md:top-6 md:w-auto md:max-w-[15rem] 2xl:max-w-sm md:mx-0
+                md:landscape:bottom-auto md:landscape:top-6 md:landscape:w-auto md:landscape:max-w-[15rem] 2xl:landscape:max-w-sm
+
+                /* Phone landscape (very little height): just the buttons, in the top corner */
+                short:top-3 short:bottom-auto short:max-w-[60vw]
                 
                 ${isRTL
                     ? 'md:right-6 md:left-auto md:items-end md:landscape:right-6 md:landscape:left-auto md:landscape:items-end'
                     : 'md:left-6 md:right-auto md:items-start md:landscape:left-6 md:landscape:right-auto md:landscape:items-start'}
             `}>
-                <div className="flex gap-2 mb-1 w-full md:w-auto justify-center md:justify-start landscape:justify-end md:landscape:justify-start">
-                    <button onClick={onReset} className="bg-red-500/80 hover:bg-red-600 text-white text-xs md:text-sm px-2 py-1 md:px-4 md:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">{t.resetBtn}</button>
-                    <button onClick={onToggleDebug} className={`text-xs md:text-sm px-2 py-1 md:px-4 md:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
+                <div className="flex flex-wrap gap-2 mb-1 w-full md:w-auto justify-center md:justify-start landscape:justify-end md:landscape:justify-start">
+                    <button onClick={onReset} className="bg-red-500/80 hover:bg-red-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">{t.resetBtn}</button>
+                    <button onClick={onToggleDebug} className={`text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
+                    <button onClick={() => setIsHowOpen(true)} className="bg-blue-600/80 hover:bg-blue-600 text-white text-xs px-2 py-1 2xl:text-sm 2xl:px-4 2xl:py-2 rounded-lg shadow backdrop-blur-sm transition font-bold">❓ {howItWorksLabel(lang)}</button>
                 </div>
+                {/* Instruction text: only where there is room for it (hidden on phones, where the
+                    same steps are shown on the welcome screen) */}
                 <div className={`
-                    bg-black/60 p-3 md:p-5 rounded-xl text-white border border-white/20 shadow-lg backdrop-blur-md w-full
-                    text-xs md:text-lg
-                    landscape:text-[10px] landscape:p-2
-                    md:text-lg md:p-5
+                    hidden md:block short:hidden
+                    bg-black/60 p-3 rounded-xl text-white border border-white/20 shadow-lg backdrop-blur-md w-full
+                    text-sm 2xl:text-lg 2xl:p-5
                     ${isRTL ? 'text-right' : 'text-left'}
                 `}>
-                    <p className="font-bold text-amber-400 mb-1 md:mb-2 text-sm md:text-xl underline decoration-amber-500/50">{t.instructionsTitle}</p>
+                    <p className="font-bold text-amber-400 mb-1 2xl:mb-2 text-base 2xl:text-xl underline decoration-amber-500/50">{t.instructionsTitle}</p>
                     <p>1. {instructionsBodyToUse[0]}</p>
                     <p>2. {instructionsBodyToUse[1](lightingDuration)}</p>
                     <p>3. {instructionsBodyToUse[2](targetCandleCount)}</p>
                     <p>4. {instructionsBodyToUse[3](shamashDuration)}</p>
-                    <p className="mt-2 text-[10px] md:text-sm text-gray-400 italic">{t.hideHint}</p>
                 </div>
             </div>
             
@@ -812,6 +869,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             </div>
         </>
       )}
+      {isHowOpen && <HowItWorks lang={lang} onClose={closeHow} />}
     </div>
   );
 };

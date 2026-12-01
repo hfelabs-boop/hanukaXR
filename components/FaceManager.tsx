@@ -9,6 +9,7 @@ import {
   startCameraLoop,
   syncCanvasToVideo,
 } from './tracking';
+import { playAreaFor } from './layout';
 
 declare global {
   interface Window {
@@ -28,14 +29,14 @@ const SENSITIVITY_X = 2.5;
 const BASE_SENSITIVITY_Y = 5.0;
 
 export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusChange, sensitivityY = 1.0 }) => {
-  const viewport = useThree((state) => state.viewport);
+  const size = useThree((state) => state.size);
 
   // Refs so slider / resize / debug changes do not restart the camera and model.
-  const viewportRef = useRef(viewport);
+  const sizeRef = useRef(size);
   const debugRef = useRef(debugMode);
   const sensitivityRef = useRef(sensitivityY);
   const statusCallbackRef = useRef(onStatusChange);
-  viewportRef.current = viewport;
+  sizeRef.current = size;
   debugRef.current = debugMode;
   sensitivityRef.current = sensitivityY;
   statusCallbackRef.current = onStatusChange;
@@ -94,7 +95,7 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
 
       // Landmark 4 is the nose tip
       const nose = results.multiFaceLandmarks[0][4];
-      const vp = viewportRef.current;
+      const vp = playAreaFor(sizeRef.current.width, sizeRef.current.height);
       const sensitivityYTotal = BASE_SENSITIVITY_Y * sensitivityRef.current;
 
       // X is inverted because the camera image is mirrored

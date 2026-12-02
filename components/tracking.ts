@@ -86,7 +86,12 @@ export const getSmoothedPinch = (time: number, delta: number): ThreeVector3 | nu
 
 /** Debug / test hook: positions of the held Shamash and the 3D hand's pinch point. */
 export const debugPositions: { cursor: number[] | null; handPinch: number[] | null } = { cursor: null, handPinch: null };
-if (typeof window !== 'undefined') (window as any).__hxrPositions = debugPositions;
+if (typeof window !== 'undefined') {
+  (window as any).__hxrPositions = debugPositions;
+  // Test hooks: live tracking state (read-only use)
+  (window as any).__hxrHandStore = handStore;
+  (window as any).__hxrHandPose = handPoseStore;
+}
 
 export const clearHandStore = () => {
   handPoseStore.current.present = false;

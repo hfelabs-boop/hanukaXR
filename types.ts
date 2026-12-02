@@ -13,6 +13,7 @@ export interface HandData {
   y: number; // Normalized 0-1
   z: number; // Estimated depth
   isPinching: boolean;
+  /** Thumb-tip to index-tip gap relative to the palm length (about 0.1 touching, 0.4+ open) */
   pinchDistance: number;
   landmarks: Vector3[]; // Array of 21 points for skeleton
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { handStore } from './tracking';
+import { PINCH_START } from './HandManager';
 
 // First-time coach for the pinch gesture (menorah, hand mode). It watches the live tracking
 // data and walks the player through it: show your hand -> bring thumb and index finger
@@ -32,43 +33,74 @@ const TEXT: Record<Lang, Record<Stage | 'title' | 'skip' | 'closer', string>> = 
 };
 
 const HOLD_SECONDS = 0.6;
-// Pinch distance (normalized image units): far apart -> touching (see HandManager)
-const FAR = 0.16;
-const NEAR = 0.05;
+// Pinch distance relative to the palm (see HandManager): far apart -> touching
+const FAR = 0.95;
+const NEAR = PINCH_START;
+const ALMOST = 0.5;
 
-/** Thumb and index finger closing in a loop, with a spark when they meet. */
-const PinchAnimation: React.FC<{ stage: Stage }> = ({ stage }) => (
-  <svg viewBox="0 0 120 90" className="w-28 h-20 shrink-0" aria-hidden="true">
-    <style>{`
-      @keyframes hx-thumb { 0%, 15% { transform: translate(0, 0); } 55%, 80% { transform: translate(14px, -10px); } 100% { transform: translate(0, 0); } }
-      @keyframes hx-index { 0%, 15% { transform: translate(0, 0); } 55%, 80% { transform: translate(-10px, 14px); } 100% { transform: translate(0, 0); } }
-      @keyframes hx-spark { 0%, 50% { opacity: 0; transform: scale(0.3); } 60% { opacity: 1; transform: scale(1.2); } 80% { opacity: 1; transform: scale(1); } 90%, 100% { opacity: 0; transform: scale(0.3); } }
-      .hx-thumb { animation: hx-thumb 2.2s ease-in-out infinite; transform-box: fill-box; }
-      .hx-index { animation: hx-index 2.2s ease-in-out infinite; transform-box: fill-box; }
-      .hx-spark { animation: hx-spark 2.2s ease-in-out infinite; transform-origin: 62px 40px; }
-      @media (prefers-reduced-motion: reduce) { .hx-thumb, .hx-index, .hx-spark { animation: none; } }
-    `}</style>
-    {/* palm */}
-    <path d="M20 86 C 14 66, 18 52, 30 48 L 52 46 C 60 46, 64 52, 62 60 L 58 86 Z" fill="#e9b394" stroke="#7c4a2d" strokeWidth={2} />
-    {/* other fingers, relaxed */}
-    <path d="M56 50 C 70 46, 86 44, 98 46 C 104 47, 104 55, 98 56 L 62 60" fill="#e9b394" stroke="#7c4a2d" strokeWidth={2} />
-    <path d="M58 58 C 72 58, 86 60, 96 63 C 102 65, 100 72, 94 71 L 60 68" fill="#e9b394" stroke="#7c4a2d" strokeWidth={2} />
-    {/* thumb (moves up-right) */}
-    <g className={stage === 'holding' || stage === 'success' ? '' : 'hx-thumb'} style={stage === 'holding' || stage === 'success' ? { transform: 'translate(14px,-10px)' } : undefined}>
-      <path d="M26 52 C 26 40, 34 34, 44 40 C 50 44, 50 50, 46 52" fill="#efbd9f" stroke="#7c4a2d" strokeWidth={2} />
-      <circle cx={45} cy={46} r={3.2} fill="#fbbf24" />
-    </g>
-    {/* index finger (moves down-left) */}
-    <g className={stage === 'holding' || stage === 'success' ? '' : 'hx-index'} style={stage === 'holding' || stage === 'success' ? { transform: 'translate(-10px,14px)' } : undefined}>
-      <path d="M50 46 C 56 30, 64 20, 74 20 C 80 20, 82 26, 78 30 C 72 36, 64 40, 58 48" fill="#efbd9f" stroke="#7c4a2d" strokeWidth={2} />
-      <circle cx={76} cy={25} r={3.2} fill="#fbbf24" />
-    </g>
-    {/* spark where they meet */}
-    <g className={stage === 'holding' || stage === 'success' ? '' : 'hx-spark'} style={stage === 'holding' || stage === 'success' ? { opacity: 1 } : undefined}>
-      <path d="M62 30 l2 7 7 1 -6 4 2 7 -5 -4 -6 4 2 -7 -6 -4 7 -1 z" fill="#fde047" stroke="#f59e0b" strokeWidth={1} />
-    </g>
-  </svg>
-);
+/**
+ * Side view of a hand doing the pinch: the index finger and the thumb swing at their joints
+ * until the fingertips meet (with a glow), hold, and open again. Shown closed while the player
+ * is holding the pinch.
+ */
+const PinchAnimation: React.FC<{ stage: Stage }> = ({ stage }) => {
+  const closed = stage === 'holding' || stage === 'success';
+  const skin = 'url(#hx-skin)';
+  const line = '#9a5f36';
+  return (
+    <svg viewBox="0 0 170 120" className="w-32 h-24 md:w-36 md:h-[6.5rem] shrink-0" aria-hidden="true">
+      <defs>
+        <linearGradient id="hx-skin" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f6cfaf" />
+          <stop offset="1" stopColor="#e2a780" />
+        </linearGradient>
+        <radialGradient id="hx-glow">
+          <stop offset="0" stopColor="#fff7c2" stopOpacity="1" />
+          <stop offset="0.45" stopColor="#fbbf24" stopOpacity="0.85" />
+          <stop offset="1" stopColor="#f59e0b" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <style>{`
+        @keyframes hx-index { 0%, 12% { transform: rotate(-24deg); } 45%, 78% { transform: rotate(13deg); } 100% { transform: rotate(-24deg); } }
+        @keyframes hx-thumb { 0%, 12% { transform: rotate(20deg); } 45%, 78% { transform: rotate(-10deg); } 100% { transform: rotate(20deg); } }
+        @keyframes hx-glow { 0%, 40% { opacity: 0; transform: scale(0.4); } 50% { opacity: 1; transform: scale(1.15); } 78% { opacity: 0.9; transform: scale(1); } 88%, 100% { opacity: 0; transform: scale(0.4); } }
+        .hx-index { transform-box: view-box; transform-origin: 92px 56px; animation: hx-index 2.4s ease-in-out infinite; }
+        .hx-thumb { transform-box: view-box; transform-origin: 72px 84px; animation: hx-thumb 2.4s ease-in-out infinite; }
+        .hx-glow { transform-box: view-box; transform-origin: 135px 69px; animation: hx-glow 2.4s ease-in-out infinite; }
+        .hx-closed .hx-index { animation: none; transform: rotate(13deg); }
+        .hx-closed .hx-thumb { animation: none; transform: rotate(-10deg); }
+        .hx-closed .hx-glow { animation: none; opacity: 1; transform: scale(1); }
+        @media (prefers-reduced-motion: reduce) {
+          .hx-index { animation: none; transform: rotate(13deg); }
+          .hx-thumb { animation: none; transform: rotate(-10deg); }
+          .hx-glow { animation: none; opacity: 1; }
+        }
+      `}</style>
+      <g className={closed ? 'hx-closed' : ''} strokeLinejoin="round" strokeLinecap="round">
+        {/* wrist + back of the hand */}
+        <path d="M4 70 C 22 64, 46 52, 74 49 C 84 48, 92 49, 98 52 L 102 64 C 104 80, 98 96, 82 102 C 60 108, 30 106, 4 104 Z" fill={skin} stroke={line} strokeWidth={1.6} />
+        {/* middle, ring and little finger curled into the palm */}
+        <path d="M96 60 C 110 60, 116 66, 114 74 C 112 80, 104 80, 98 78" fill={skin} stroke={line} strokeWidth={1.4} />
+        <path d="M95 74 C 108 75, 112 82, 108 89 C 105 94, 98 93, 93 90" fill={skin} stroke={line} strokeWidth={1.4} />
+        <path d="M90 87 C 101 89, 103 96, 98 101 C 94 104, 88 102, 84 99" fill={skin} stroke={line} strokeWidth={1.4} />
+        {/* thumb */}
+        <g className="hx-thumb">
+          <path d="M60 76 C 66 72, 74 72, 80 74 L 124 78 C 132 79, 134 89, 126 91 L 82 94 C 72 95, 62 90, 60 84 Z" fill={skin} stroke={line} strokeWidth={1.6} />
+          <path d="M116 80.5 C 121 80, 126 81, 127.5 84" fill="none" stroke="#f9e3d3" strokeWidth={3} />
+          <path d="M104 79 C 104 84, 104 88, 103 92" fill="none" stroke={line} strokeWidth={0.9} opacity={0.6} />
+        </g>
+        {/* index finger */}
+        <g className="hx-index">
+          <path d="M86 50 L 128 47.5 C 137 47, 139 59, 130 60.5 L 90 64 C 84 64, 82 52, 86 50 Z" fill={skin} stroke={line} strokeWidth={1.6} />
+          <path d="M121 49.5 C 126 49, 131 50, 133 53" fill="none" stroke="#f9e3d3" strokeWidth={3} />
+          <path d="M108 48.8 C 109 53, 109 58, 108 62" fill="none" stroke={line} strokeWidth={0.9} opacity={0.6} />
+        </g>
+        {/* where the fingertips meet */}
+        <circle className="hx-glow" cx={135} cy={69} r={11} fill="url(#hx-glow)" />
+      </g>
+    </svg>
+  );
+};
 
 interface PinchCoachProps {
   lang: Lang;
@@ -99,7 +131,7 @@ export const PinchCoach: React.FC<PinchCoachProps> = ({ lang, onDone }) => {
         next = (now - holdStart.current) / 1000 >= HOLD_SECONDS ? 'success' : 'holding';
       } else {
         holdStart.current = null;
-        next = hand.pinchDistance < 0.09 ? 'close' : 'open';
+        next = hand.pinchDistance < ALMOST ? 'close' : 'open';
       }
       setStage((prev) => (prev === next ? prev : next));
       const c = !hand.present ? 0 : hand.isPinching ? 1 : Math.min(1, Math.max(0, (FAR - hand.pinchDistance) / (FAR - NEAR)));

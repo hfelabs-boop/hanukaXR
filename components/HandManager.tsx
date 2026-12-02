@@ -26,10 +26,16 @@ declare global {
   }
 }
 
-// Pinch hysteresis (normalized image units): close below START, release above RELEASE.
-// Prevents the held candle from flickering when the fingers hover around the threshold.
-const PINCH_START = 0.05;
-const PINCH_RELEASE = 0.07;
+// Pinch = thumb tip close to index tip, measured RELATIVE TO THE SIZE OF THE HAND in the image
+// (fingertip gap / palm length), so it works the same near to and far from the camera.
+// Measured on real photos: fingertips touching ~0.14, relaxed open hand ~0.37+.
+// Hysteresis (start below START, release above RELEASE) prevents flicker at the threshold.
+export const PINCH_START = 0.24;
+export const PINCH_RELEASE = 0.31;
+
+// A hand that drops out for a moment (motion blur, a single missed frame) is kept for this
+// long, so the held candle does not vanish and restart the lighting countdown.
+const LOST_GRACE_MS = 220;
 
 interface HandManagerProps {
   debugMode: boolean;
@@ -52,6 +58,7 @@ export const HandManager: React.FC<HandManagerProps> = ({ debugMode, onHandStatu
     let active = true;
     let lastDetected: boolean | null = null;
     let pinching = false;
+    let lastSeen = 0;
 
     const reportStatus = (detected: boolean) => {
       if (detected !== lastDetected) {
@@ -72,6 +79,10 @@ export const HandManager: React.FC<HandManagerProps> = ({ debugMode, onHandStatu
       if (!active) return;
 
       const isDetected = !!(results.multiHandLandmarks && results.multiHandLandmarks.length > 0);
+      const now = performance.now();
+      if (isDetected) lastSeen = now;
+      // Briefly lost: keep the last known hand (and pose) instead of dropping it
+      if (!isDetected && now - lastSeen < LOST_GRACE_MS) return;
       reportStatus(isDetected);
       setHandPose(results, video);
 
@@ -103,7 +114,13 @@ export const HandManager: React.FC<HandManagerProps> = ({ debugMode, onHandStatu
       const indexTip = landmarks[8];
       const thumbTip = landmarks[4];
 
-      const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+      // Aspect-corrected image distances (x is normalized by width, y by height)
+      const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+      const gap = Math.hypot((indexTip.x - thumbTip.x) * aspect, indexTip.y - thumbTip.y);
+      const wrist = landmarks[0];
+      const middleKnuckle = landmarks[9];
+      const palm = Math.hypot((middleKnuckle.x - wrist.x) * aspect, middleKnuckle.y - wrist.y);
+      const pinchDist = palm > 1e-4 ? gap / palm : 1;
       pinching = pinching ? pinchDist < PINCH_RELEASE : pinchDist < PINCH_START;
 
       // Fixed Z Plane - Easier for 2D interaction

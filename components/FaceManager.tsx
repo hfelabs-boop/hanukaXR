@@ -44,6 +44,7 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
   useEffect(() => {
     let active = true;
     let lastDetected: boolean | null = null;
+    let lastSeen = 0;
 
     const reportStatus = (detected: boolean) => {
       if (detected !== lastDetected) {
@@ -64,6 +65,10 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
       if (!active) return;
 
       const isDetected = !!(results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0);
+      // A face lost for a moment is kept briefly, so the held candle does not drop
+      const now = performance.now();
+      if (isDetected) lastSeen = now;
+      else if (now - lastSeen < 220) return;
       reportStatus(isDetected);
 
       // --- 2D Debug Drawing ---

@@ -16,11 +16,16 @@
  *      and the game starts on each without layout overflow.
  *   6. Sufganiyah game: a scripted hand and mouth eat the whole doughnut bite by bite, then
  *      the menu is used to switch to the menorah.
+ *   7. Real hands and a real face: public-domain photos are played as the webcam and the
+ *      real MediaPipe models must find the hand, tell a pinch from an open hand both near
+ *      to and far from the camera, and find the face and a closed mouth.
  * Fails on any uncaught page error, console error or failed network request.
  *
- * Options: --skip-real (skip check 1, e.g. offline), --shots <dir> (save screenshots).
+ * Options: --skip-real (skip checks 1 and 7, which need the MediaPipe CDN), --shots <dir> (save screenshots).
  */
 import { spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -587,6 +592,93 @@ async function donutGame(browser) {
   await context.close();
 }
 
+const FIXTURES = new URL('./fixtures/', import.meta.url);
+
+/** Writes an MJPEG "video" of one photo (optionally shrunk, as if farther away) for Chrome's fake webcam. */
+async function makeFakeCameraVideo(browser, photo, scale, outFile) {
+  const page = await browser.newPage();
+  await page.setContent('<canvas id="c" width="640" height="480"></canvas>');
+  const dataUrl = `data:image/jpeg;base64,${readFileSync(new URL(photo, FIXTURES)).toString('base64')}`;
+  const jpeg = await page.evaluate(async ([src, scale]) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const ctx = document.getElementById('c').getContext('2d');
+    ctx.fillStyle = '#d6d3cf';
+    ctx.fillRect(0, 0, 640, 480);
+    const w = 640 * scale, h = 480 * scale;
+    ctx.drawImage(img, (640 - w) / 2, (480 - h) / 2, w, h);
+    return document.getElementById('c').toDataURL('image/jpeg', 0.92).split(',')[1];
+  }, [dataUrl, scale]);
+  await page.close();
+  const frame = Buffer.from(jpeg, 'base64');
+  writeFileSync(outFile, Buffer.concat(Array.from({ length: 30 }, () => frame)));
+}
+
+async function realPhotos(browser) {
+  console.log('\n[7] Real hands and face (photos as the webcam, real MediaPipe models)');
+  const cases = [
+    { photo: 'hand-open.jpg', scale: 1, expect: 'open', label: 'open hand, near' },
+    { photo: 'hand-open.jpg', scale: 0.35, expect: 'open', label: 'open hand, far from the camera' },
+    { photo: 'hand-pinch.jpg', scale: 1, expect: 'pinch', label: 'pinch, near' },
+    { photo: 'hand-pinch.jpg', scale: 0.55, expect: 'pinch', label: 'pinch, far from the camera' },
+  ];
+  for (const c of cases) {
+    const video = path.join(os.tmpdir(), `hxr-${c.photo}-${c.scale}.mjpeg`);
+    await makeFakeCameraVideo(browser, c.photo, c.scale, video);
+    const cam = await chromium.launch({
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`, '--enable-unsafe-swiftshader'],
+    });
+    const context = await cam.newContext({ viewport: VIEW, permissions: ['camera'] });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    await page.goto(BASE + '?quality=low');
+    await page.getByRole('button', { name: /EN/ }).click();
+    await page.locator('[data-activity="menorah"]').click();
+    await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
+    const result = await page.waitForFunction(() => {
+      const h = window.__hxrHandStore?.current;
+      return h && h.present ? { pinch: h.isPinching, ratio: +h.pinchDistance.toFixed(3) } : false;
+    }, null, { timeout: 120000, polling: 500 }).then((r) => r.jsonValue()).catch(() => null);
+    if (!result) {
+      fail(`${c.label}: hand not detected`);
+    } else {
+      // Give tracking a moment to settle, then read again
+      await page.waitForTimeout(1500);
+      const settled = await page.evaluate(() => {
+        const h = window.__hxrHandStore.current;
+        return { present: h.present, pinch: h.isPinching, ratio: +h.pinchDistance.toFixed(3) };
+      });
+      const okPinch = c.expect === 'pinch' ? settled.pinch : !settled.pinch;
+      check(settled.present && okPinch, `${c.label}: ${c.expect === 'pinch' ? 'pinch recognised' : 'not taken for a pinch'} (gap/palm ${settled.ratio})`);
+    }
+    check(errors.length === 0, `${c.label}: no page errors${errors.length ? ': ' + errors.join('; ') : ''}`);
+    await cam.close();
+  }
+
+  // Face (sufganiyah): the pinch photo also shows a face with a closed mouth
+  {
+    const video = path.join(os.tmpdir(), 'hxr-face.mjpeg');
+    await makeFakeCameraVideo(browser, 'hand-pinch.jpg', 1, video);
+    const cam = await chromium.launch({
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`, '--enable-unsafe-swiftshader'],
+    });
+    const page = await (await cam.newContext({ viewport: VIEW, permissions: ['camera'] })).newPage();
+    await page.goto(BASE + '?quality=low');
+    await page.getByRole('button', { name: /EN/ }).click();
+    await page.locator('[data-activity="donut"]').click();
+    await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
+    const mouth = await page.waitForFunction(() => {
+      const m = window.__hxrDonut?.current.mouth;
+      return m && m.present ? { open: +m.open.toFixed(3) } : false;
+    }, null, { timeout: 120000, polling: 500 }).then((r) => r.jsonValue()).catch(() => null);
+    check(!!mouth, 'face found in a real photo (sufganiyah mode)');
+    if (mouth) check(mouth.open < 0.14, `closed mouth is not taken for a bite (open ratio ${mouth.open})`);
+    await cam.close();
+  }
+}
+
 // ---- Main ---------------------------------------------------------------------------------------
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -606,9 +698,9 @@ try {
   // --only <n> runs a single numbered section (handy while developing)
   const onlyIdx = args.indexOf('--only');
   const only = onlyIdx >= 0 ? Number(args[onlyIdx + 1]) : null;
-  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame];
+  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame, realPhotos];
   for (let i = 0; i < sections.length; i++) {
-    if (only ? only !== i + 1 : i === 0 && SKIP_REAL) continue;
+    if (only ? only !== i + 1 : (i === 0 || i === 6) && SKIP_REAL) continue; // 1 and 7 need the CDN models
     await sections[i](browser);
   }
 } catch (err) {

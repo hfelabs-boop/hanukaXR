@@ -716,8 +716,10 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                 Always mounted (only visually hidden when minimized): the trackers stream into
                 #input_video, so unmounting it would leave a blank preview when restored. */}
             <div
-                className={`absolute pointer-events-auto flex flex-col bg-black/80 rounded-lg border border-white/20 shadow-2xl overflow-hidden z-50 ${camHidden ? 'hidden' : ''}`}
-                style={{
+                className={`absolute pointer-events-auto flex flex-col bg-black/80 rounded-lg border border-white/20 shadow-2xl overflow-hidden z-50 ${camHidden ? 'opacity-0 pointer-events-none' : ''}`}
+                // Minimized = invisible and tiny, but still rendering: hiding it with display:none
+                // can pause video decoding on some mobile browsers, which stops hand tracking
+                style={camHidden ? { left: 0, top: 0, width: 2, height: 2 } : {
                     left: camPos.x,
                     top: camPos.y,
                     width: camSize.w,

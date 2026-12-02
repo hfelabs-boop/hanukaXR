@@ -60,7 +60,10 @@ The end-to-end script opens the production build in headless Chromium with a fak
 checks that the real MediaPipe models load and process frames, then plays the whole game with a
 scripted hand / face (light every candle, place the Shamash, win, reset), plays a short game
 in every menorah style, checks the "How does it work?" dialog, and checks phone / tablet
-layouts and the rotate hint. It fails on any page, console or network error.
+layouts and the rotate hint. It also plays two public-domain photos (an open hand and a
+pinch, see `scripts/fixtures/`) as the webcam - near and far - and checks that the real models
+find the hand, tell a pinch from an open hand, and find the face. It fails on any page, console
+or network error.
 
 Append `?quality=high` or `?quality=low` to the URL to pin the rendering quality tier.
 

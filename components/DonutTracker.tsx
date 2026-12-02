@@ -13,6 +13,7 @@ const emptyData = (): DonutTrackingData => ({ mouth: { present: false, x: 0.5, y
 
 /** Written by DonutTracker, read every frame by DonutGame. */
 export const donutStore = { current: emptyData() };
+if (typeof window !== 'undefined') (window as any).__hxrDonut = donutStore; // test hook
 
 // Face Mesh landmark indices
 const LIP_TOP = 13;
@@ -35,6 +36,7 @@ export const DonutTracker: React.FC<DonutTrackerProps> = ({ debugMode, onStatusC
   useEffect(() => {
     let active = true;
     let lastDetected: boolean | null = null;
+    let lastSeen = 0;
 
     const reportStatus = (detected: boolean) => {
       if (detected !== lastDetected) {
@@ -56,6 +58,10 @@ export const DonutTracker: React.FC<DonutTrackerProps> = ({ debugMode, onStatusC
     faceMesh.onResults((results: any) => {
       if (!active) return;
       const face = results.multiFaceLandmarks?.[0] ?? null;
+      // A face lost for a moment is kept briefly, so a bite in progress is not cancelled
+      const now = performance.now();
+      if (face) lastSeen = now;
+      else if (now - lastSeen < 220) return;
 
       // --- 2D Debug Drawing: the four mouth points ---
       const canvas = document.getElementById('output_canvas') as HTMLCanvasElement | null;

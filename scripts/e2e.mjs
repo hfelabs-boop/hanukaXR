@@ -550,7 +550,7 @@ async function donutGame(browser) {
   ok('sufganiyah guide disappears after the first bite');
   const smallBite = await page.evaluate(() => Number(document.body.dataset.lastBiteRadius));
   // A wide-open mouth: a big bite
-  await chew(0.45, 0.5, 0.024);
+  for (let attempt = 0; attempt < 3 && (await bitesNow()) < 2; attempt++) await chew(0.45, 0.5, 0.024);
   const bigBite = await page.evaluate(() => Number(document.body.dataset.lastBiteRadius));
   check(bigBite > smallBite * 1.5, `wider mouth = bigger bite (small ${smallBite}, big ${bigBite})`);
 

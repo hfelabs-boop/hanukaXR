@@ -100,10 +100,8 @@ Keyboard: `1`–`8` number of candles, `R` reset, `S` show/hide timer, `H` show/
 
 ## Notes
 
-- In hand mode a rigged 3D hand mirrors the player's hand. The model is the WebXR
-  "generic-hand" from the immersive-web `webxr-input-profiles` project (MIT licence), stored in
-  `public/models/`; `components/RealHand.tsx` re-targets MediaPipe's 21 landmarks onto its bones.
-
+- In hand mode a 3D hand mirrors the player's hand. It is drawn directly from the 21 tracked
+  MediaPipe landmarks (`components/RealHand.tsx`), seen in first person and sized to the candles.
 - MediaPipe scripts, WASM and models are loaded from `cdn.jsdelivr.net` at pinned versions
   (see `index.html` and `components/tracking.ts`), and the Fredoka font from Google Fonts, so
   the app needs internet access at runtime.

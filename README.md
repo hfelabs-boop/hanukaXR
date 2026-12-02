@@ -69,7 +69,9 @@ Append `?quality=high` or `?quality=low` to the URL to pin the rendering quality
 
 ## How to play
 
-1. Answer "which Hanukkah candle are you lighting?" (first night = 1 candle … eighth = 8),
+1. Answer "which Hanukkah candle are you lighting?" (first night = 1 candle … eighth = 8).
+   During Hanukkah tonight's real candle is preselected and marked (from the Hebrew calendar;
+   `?date=YYYY-MM-DD` tries another day); outside Hanukkah the default is 8. Then
    then allow camera access and choose a control mode (hands or face).
 2. Hands: pinch thumb and index finger to hold the Shamash. Face: the Shamash follows your nose.
 3. Hold the flame on a wick for a moment to light each candle.

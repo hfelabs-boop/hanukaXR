@@ -5,6 +5,7 @@ import { AudioContext as ThreeAudioContext } from 'three';
 import { Activity, GameStep } from './types';
 import { MenorahTheme, DEFAULT_THEME, isMenorahTheme } from './components/themes';
 import { isWebGLAvailable } from './components/quality';
+import { gameToday, hanukkahCandleTonight } from './components/hanukkah';
 
 const THEME_STORAGE_KEY = 'hanukkah-xr-theme';
 
@@ -24,7 +25,10 @@ export default function App() {
   // Debug mode enabled by default
   const [debugMode, setDebugMode] = useState(true);
   const [gameResetKey, setGameResetKey] = useState(0);
-  const [targetCandleCount, setTargetCandleCount] = useState(8);
+  // Tonight's real Hanukkah candle (null outside Hanukkah) - the default number of candles;
+  // outside Hanukkah all 8. Players can still pick any night.
+  const [tonightCandle] = useState(() => hanukkahCandleTonight(gameToday()));
+  const [targetCandleCount, setTargetCandleCount] = useState(() => tonightCandle ?? 8);
   
   // Tracking Mode: 'hand' or 'face'
   const [trackingMode, setTrackingMode] = useState<'hand' | 'face'>('hand');
@@ -286,6 +290,7 @@ export default function App() {
             setActivity={setActivity}
             showHand={showHand}
             setShowHand={setShowHand}
+            tonightCandle={tonightCandle}
             onMenu={handleMenu}
             bites={bites}
             // Calibration Props

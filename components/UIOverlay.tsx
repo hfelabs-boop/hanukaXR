@@ -38,6 +38,8 @@ interface UIOverlayProps {
   setActivity: (activity: Activity | null) => void;
   onMenu: () => void;
   showHand: boolean;
+  /** Tonight's real Hanukkah candle (1-8), or null outside Hanukkah */
+  tonightCandle?: number | null;
   setShowHand: (v: boolean) => void;
   bites?: number;
   
@@ -99,6 +101,7 @@ interface TranslationStrings {
   menorahStyle: string;
   whichCandle: string;
   showHandLabel: string;
+  tonight: string;
   coachAimTitle: string;
   coachAimBody: string;
   coachBiteTitle: string;
@@ -182,6 +185,7 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     menorahStyle: "סגנון חנוכייה",
     whichCandle: "איזה נר של חנוכה מדליקים?",
     showHandLabel: "הצגת יד תלת־ממדית",
+    tonight: "הערב",
     coachAimTitle: "הטבעת הוורודה היא הפה שלכם",
     coachAimBody: "הזיזו את הראש כדי להביא אותה על הסופגנייה – היא תהפוך לירוקה",
     coachBiteTitle: "מעולה! עכשיו נגסו",
@@ -267,6 +271,7 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     menorahStyle: "Menorah Style",
     whichCandle: "Which Hanukkah candle are you lighting?",
     showHandLabel: "Show 3D hand",
+    tonight: "Tonight",
     coachAimTitle: "The pink ring is your mouth",
     coachAimBody: "Move your head to bring it onto the sufganiyah - it turns green",
     coachBiteTitle: "Great! Now take a bite",
@@ -367,6 +372,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     onMenu,
     showHand,
     setShowHand,
+    tonightCandle = null,
     bites = 0,
     showHitAreas, setShowHitAreas,
     hitAreaOpacity, setHitAreaOpacity,
@@ -611,9 +617,15 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                               aria-checked={selected}
                               data-night={n}
                               onClick={() => onUpdateCandleCount && onUpdateCandleCount(n - targetCandleCount)}
-                              className={`py-2 px-1 rounded-xl border-2 text-sm md:text-base font-bold transition-all ${selected ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-slate-800 border-slate-700 text-gray-400 hover:border-gray-500'}`}
+                              data-tonight={tonightCandle === n ? 'true' : undefined}
+                              className={`relative py-2 px-1 rounded-xl border-2 text-sm md:text-base font-bold transition-all ${selected ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-slate-800 border-slate-700 text-gray-400 hover:border-gray-500'}`}
                           >
                               {label} ({n})
+                              {tonightCandle === n && (
+                                  <span className="absolute -top-2.5 start-1/2 ltr:-translate-x-1/2 rtl:translate-x-1/2 whitespace-nowrap rounded-full bg-amber-500 text-slate-900 text-[10px] md:text-xs font-bold px-1.5 leading-4">
+                                      {t.tonight}
+                                  </span>
+                              )}
                           </button>
                       );
                   })}

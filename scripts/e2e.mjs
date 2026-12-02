@@ -160,7 +160,11 @@ async function newPage(browser, { fakeMediapipe, theme, query = '', contextOptio
     await page.route(/@mediapipe\/(hands|face_mesh)@[^/]+\/(hands|face_mesh)\.js$/, (route) =>
       route.fulfill({ status: 200, contentType: 'application/javascript', body: FAKE_MEDIAPIPE }));
   }
-  await page.goto(BASE + query, { waitUntil: 'load' });
+  // The default number of candles follows the real Hanukkah night; pin a date outside
+  // Hanukkah (8 candles) unless a test sets its own
+  const url = new URL(BASE + query);
+  if (!url.searchParams.has('date')) url.searchParams.set('date', '2026-11-01');
+  await page.goto(url.toString(), { waitUntil: 'load' });
   return { page, context, errors };
 }
 
@@ -373,10 +377,13 @@ async function handGame(browser) {
 
   // Settings: the 3D hand can be turned off (and back on); the choice is remembered
   await page.getByTitle('Settings').click();
-  await page.locator('[data-setting="show-hand"]').setChecked(false, { force: true });
+  const handToggle = page.locator('label:has([data-setting="show-hand"])');
+  await handToggle.waitFor({ state: 'visible' });
+  await page.waitForTimeout(400); // settings panel slides in
+  if (await page.locator('[data-setting="show-hand"]').isChecked()) await handToggle.click();
   await page.waitForFunction(() => window.__hxrPositions.handPinch === null, null, { timeout: 10000 });
   check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-show-hand') === 'off'), 'settings: 3D hand can be hidden (and is remembered)');
-  await page.locator('[data-setting="show-hand"]').setChecked(true, { force: true });
+  await handToggle.click();
   await page.waitForFunction(() => window.__hxrPositions.handPinch !== null, null, { timeout: 10000 });
   ok('settings: 3D hand shown again');
   await page.getByText('✕').first().click();
@@ -394,7 +401,7 @@ async function faceGame(browser) {
   await page.getByRole('radio', { name: /Classic/ }).click();
   check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-theme') === 'classic'), 'style choice is saved');
   // "Which candle are you lighting?" - second night
-  check(await page.locator('[data-night="8"][aria-checked="true"]').count() === 1, 'night question shown, 8th preselected');
+  check(await page.locator('[data-night="8"][aria-checked="true"]').count() === 1, 'night question shown, 8 candles outside Hanukkah');
   await page.getByRole('radio', { name: 'Second (2)' }).click();
   await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
   await page.getByText('Light 2 candles').waitFor({ state: 'visible', timeout: 10000 });
@@ -667,6 +674,26 @@ async function makeFakeCameraVideo(browser, photo, scale, outFile, offset = [0, 
   writeFileSync(outFile, Buffer.concat(Array.from({ length: 30 }, () => frame)));
 }
 
+async function hanukkahNights(browser) {
+  console.log('\n[8] Default candle count follows the real Hanukkah night');
+  // 2026: first candle on the evening of Friday 4 December (24 Kislev), eighth on 11 December
+  for (const [date, expected] of [['2026-12-04', 1], ['2026-12-07', 4], ['2026-12-11', 8], ['2026-12-12', null], ['2025-12-14', 1]]) {
+    const { page, context } = await newPage(browser, { fakeMediapipe: true, query: `?date=${date}` });
+    await page.locator('[data-activity="menorah"]').click();
+    const picked = Number(await page.locator('[data-night][aria-checked="true"]').getAttribute('data-night'));
+    const tonight = await page.locator('[data-tonight="true"]').count() ? Number(await page.locator('[data-tonight="true"]').getAttribute('data-night')) : null;
+    check(picked === (expected ?? 8) && tonight === expected,
+      `${date}: ${expected ? `candle ${expected} picked and marked "tonight"` : 'not Hanukkah: 8 candles, nothing marked'} (picked ${picked}, tonight ${tonight})`);
+    if (date === '2026-12-04') {
+      // still free to pick another night
+      await page.locator('[data-night="5"]').click();
+      check(await page.locator('[data-night="5"][aria-checked="true"]').count() === 1, 'players can still choose another night');
+      await shot(page, '8-first-night');
+    }
+    await context.close();
+  }
+}
+
 async function realPhotos(browser) {
   console.log('\n[7] Real hands and face (photos as the webcam, real MediaPipe models)');
   const cases = [
@@ -755,7 +782,7 @@ try {
   // --only <n> runs a single numbered section (handy while developing)
   const onlyIdx = args.indexOf('--only');
   const only = onlyIdx >= 0 ? Number(args[onlyIdx + 1]) : null;
-  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame, realPhotos];
+  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame, realPhotos, hanukkahNights];
   for (let i = 0; i < sections.length; i++) {
     if (only ? only !== i + 1 : (i === 0 || i === 6) && SKIP_REAL) continue; // 1 and 7 need the CDN models
     await sections[i](browser);

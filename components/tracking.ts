@@ -185,3 +185,102 @@ export const syncCanvasToVideo = (canvas: HTMLCanvasElement, video: HTMLVideoEle
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
 };
+
+// ---- Face region-of-interest ("zoom") ---------------------------------------------------------
+
+/**
+ * MediaPipe's face detector only finds faces that fill a fair part of the image, so a player
+ * sitting back from the screen (or holding the phone far away) is often not detected at all.
+ *
+ * This helper feeds the face model a zoomed-in crop when needed:
+ *  - while no face is known it alternates the full frame with zoomed crops (centre, quarters);
+ *  - once a face is found and it is small, it keeps sending a crop that follows the face,
+ *    so the model sees a large, sharp face.
+ * Crops keep the frame's aspect ratio, and landmarks are mapped back to full-frame
+ * coordinates, so everything downstream is unchanged.
+ */
+const SEARCH_CROPS = [
+  { x: 0.25, y: 0.18, w: 0.5, h: 0.5 },
+  { x: 0, y: 0, w: 0.56, h: 0.56 },
+  { x: 0.44, y: 0, w: 0.56, h: 0.56 },
+  { x: 0, y: 0.44, w: 0.56, h: 0.56 },
+  { x: 0.44, y: 0.44, w: 0.56, h: 0.56 },
+];
+
+export class FaceZoom {
+  private canvas = document.createElement('canvas');
+  private ctx = this.canvas.getContext('2d');
+  /** Crop in normalized full-frame coordinates, or null for the full frame */
+  private roi: { x: number; y: number; w: number; h: number } | null = null;
+  private inFlight: { x: number; y: number; w: number; h: number } | null = null;
+  private misses = 0;
+
+  constructor(private video: HTMLVideoElement) {}
+
+  /** The image to send to the model for the next frame. */
+  nextImage(): HTMLVideoElement | HTMLCanvasElement {
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    let roi = this.roi;
+    // Searching: every other frame look at a zoomed-in part of the image - the centre first,
+    // then each quarter (overlapping) - so a small face anywhere in the picture is found
+    if (!roi && this.misses > 0 && this.misses % 2 === 1) {
+      roi = SEARCH_CROPS[((this.misses - 1) / 2) % SEARCH_CROPS.length];
+    }
+    this.inFlight = roi;
+    if (!roi || !this.ctx || !vw || !vh) {
+      this.inFlight = null;
+      return this.video;
+    }
+    // Lets test doubles of the model know which part of the frame they are looking at
+    this.canvas.dataset.roi = `${roi.x},${roi.y},${roi.w},${roi.h}`;
+    const outW = 640;
+    const outH = Math.round((640 * vh) / vw);
+    if (this.canvas.width !== outW) this.canvas.width = outW;
+    if (this.canvas.height !== outH) this.canvas.height = outH;
+    this.ctx.drawImage(this.video, roi.x * vw, roi.y * vh, roi.w * vw, roi.h * vh, 0, 0, outW, outH);
+    return this.canvas;
+  }
+
+  /**
+   * Maps the model's landmarks (for the image sent last) to full-frame coordinates, updates
+   * the zoom for the next frame, and returns the mapped landmarks (or null when no face).
+   */
+  mapResult(landmarks: Vector3[] | null): Vector3[] | null {
+    const roi = this.inFlight;
+    if (!landmarks) {
+      this.misses++;
+      // Lost the face while zoomed in: go back to searching the whole frame
+      this.roi = null;
+      return null;
+    }
+    this.misses = 0;
+    const mapped = roi
+      ? landmarks.map((l) => ({ x: roi.x + l.x * roi.w, y: roi.y + l.y * roi.h, z: l.z * roi.w }))
+      : landmarks;
+
+    // Face size in the full frame -> keep (or stop) zooming around it
+    let minX = 1, maxX = 0, minY = 1, maxY = 0;
+    for (const l of mapped) {
+      if (l.x < minX) minX = l.x;
+      if (l.x > maxX) maxX = l.x;
+      if (l.y < minY) minY = l.y;
+      if (l.y > maxY) maxY = l.y;
+    }
+    const faceW = maxX - minX;
+    if (faceW > 0.3) {
+      this.roi = null; // big enough: full frame is best
+    } else {
+      const size = Math.min(1, Math.max(0.35, faceW * 3.2));
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      this.roi = {
+        x: Math.min(Math.max(cx - size / 2, 0), 1 - size),
+        y: Math.min(Math.max(cy - size / 2, 0), 1 - size),
+        w: size,
+        h: size,
+      };
+    }
+    return mapped;
+  }
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { acquireVideoElement, mediapipeAssetUrl, startCameraLoop, syncCanvasToVideo } from './tracking';
+import { FaceZoom, acquireVideoElement, mediapipeAssetUrl, startCameraLoop, syncCanvasToVideo } from './tracking';
 
 // Tracking for the sufganiyah game: only the face is needed - where the mouth is (to aim)
 // and how wide it is open (to bite).
@@ -52,12 +52,14 @@ export const DonutTracker: React.FC<DonutTrackerProps> = ({ debugMode, onStatusC
     }
 
     const { video, release } = acquireVideoElement();
+    const zoom = new FaceZoom(video);
 
     const faceMesh = new window.FaceMesh({ locateFile: (file: string) => mediapipeAssetUrl('face_mesh', file) });
     faceMesh.setOptions({ maxNumFaces: 1, refineLandmarks: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
     faceMesh.onResults((results: any) => {
       if (!active) return;
-      const face = results.multiFaceLandmarks?.[0] ?? null;
+      // Landmarks of the (possibly zoomed) image, mapped back to the full camera frame
+      const face = zoom.mapResult(results.multiFaceLandmarks?.[0] ?? null);
       // A face lost for a moment is kept briefly, so a bite in progress is not cancelled
       const now = performance.now();
       if (face) lastSeen = now;
@@ -98,7 +100,7 @@ export const DonutTracker: React.FC<DonutTrackerProps> = ({ debugMode, onStatusC
     const stopCamera = startCameraLoop(
       video,
       async () => {
-        if (active) await faceMesh.send({ image: video });
+        if (active) await faceMesh.send({ image: zoom.nextImage() });
       },
       () => reportStatus(false),
     );

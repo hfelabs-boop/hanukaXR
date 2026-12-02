@@ -7,6 +7,7 @@ import {
   handStore, // Face mode feeds the same store so GameLogic works unchanged
   mediapipeAssetUrl,
   startCameraLoop,
+  FaceZoom,
   syncCanvasToVideo,
 } from './tracking';
 import { playAreaFor } from './layout';
@@ -60,11 +61,14 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
     }
 
     const { video, release } = acquireVideoElement();
+    const zoom = new FaceZoom(video);
 
     const onResults = (results: any) => {
       if (!active) return;
 
-      const isDetected = !!(results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0);
+      // Landmarks of the (possibly zoomed) image, mapped back to the full camera frame
+      const face = zoom.mapResult(results.multiFaceLandmarks?.[0] ?? null);
+      const isDetected = !!face;
       // A face lost for a moment is kept briefly, so the held candle does not drop
       const now = performance.now();
       if (isDetected) lastSeen = now;
@@ -78,16 +82,14 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
         syncCanvasToVideo(canvas, video);
         ctx.save();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (debugRef.current && results.multiFaceLandmarks) {
-          for (const landmarks of results.multiFaceLandmarks) {
-            window.drawConnectors?.(ctx, landmarks, window.FACEMESH_TESSELATION, { color: '#C0C0C070', lineWidth: 1 });
-            // Highlight the nose tip (the tracked point)
-            const nose = landmarks[4];
-            ctx.beginPath();
-            ctx.arc(nose.x * canvas.width, nose.y * canvas.height, 5, 0, 2 * Math.PI);
-            ctx.fillStyle = 'blue';
-            ctx.fill();
-          }
+        if (debugRef.current && face) {
+          window.drawConnectors?.(ctx, face, window.FACEMESH_TESSELATION, { color: '#C0C0C070', lineWidth: 1 });
+          // Highlight the nose tip (the tracked point)
+          const nose = face[4];
+          ctx.beginPath();
+          ctx.arc(nose.x * canvas.width, nose.y * canvas.height, 5, 0, 2 * Math.PI);
+          ctx.fillStyle = 'blue';
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -99,7 +101,7 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
       }
 
       // Landmark 4 is the nose tip
-      const nose = results.multiFaceLandmarks[0][4];
+      const nose = face![4];
       const vp = playAreaFor(sizeRef.current.width, sizeRef.current.height);
       const sensitivityYTotal = BASE_SENSITIVITY_Y * sensitivityRef.current;
 
@@ -132,7 +134,7 @@ export const FaceManager: React.FC<FaceManagerProps> = ({ debugMode, onStatusCha
     const stopCamera = startCameraLoop(
       video,
       async () => {
-        if (active) await faceMesh.send({ image: video });
+        if (active) await faceMesh.send({ image: zoom.nextImage() });
       },
       () => reportStatus(false),
     );

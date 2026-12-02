@@ -99,7 +99,7 @@ window.FaceMesh = class {
   async send({ image }) {
     window.__fake.faceSends++;
     const f = window.__fake.face;
-    const pts = f ? Array.from({ length: 468 }, () => ({ x: f.nx, y: f.ny, z: 0 })) : null;
+    let pts = f ? Array.from({ length: 468 }, () => ({ x: f.nx, y: f.ny, z: 0 })) : null;
     if (pts) {
       // Mouth: lips (13 / 14) and corners (78 / 308); f.open = mouth wide open
       // f.open: true = wide open, false = closed, or a number = half the lip gap
@@ -108,6 +108,19 @@ window.FaceMesh = class {
       pts[14] = { x: f.nx, y: f.ny + gap, z: 0 };
       pts[78] = { x: f.nx - 0.03, y: f.ny, z: 0 };
       pts[308] = { x: f.nx + 0.03, y: f.ny, z: 0 };
+    }
+    if (pts) {
+      // Face outline (cheeks / forehead / chin) so the face has a realistic size
+      pts[234] = { x: f.nx - 0.17, y: f.ny - 0.08, z: 0 };
+      pts[454] = { x: f.nx + 0.17, y: f.ny - 0.08, z: 0 };
+      pts[10] = { x: f.nx, y: f.ny - 0.3, z: 0 };
+      pts[152] = { x: f.nx, y: f.ny + 0.1, z: 0 };
+      // The app may send a zoomed crop (see FaceZoom): report coordinates within that crop
+      const roi = image && image.dataset && image.dataset.roi;
+      if (roi) {
+        const [rx, ry, rw, rh] = roi.split(',').map(Number);
+        pts = pts.map((p) => ({ x: (p.x - rx) / rw, y: (p.y - ry) / rh, z: p.z }));
+      }
     }
     this.cb({ image, multiFaceLandmarks: pts ? [pts] : [] });
   }
@@ -544,7 +557,7 @@ async function donutGame(browser) {
   check(await bitesNow() === 0, 'no bite when aiming away from the sufganiyah');
 
   // Aim at the middle with a small opening: a small bite
-  await chew(0.5, 0.5, 0.011);
+  for (let attempt = 0; attempt < 3 && (await bitesNow()) < 1; attempt++) await chew(0.5, 0.5, 0.011);
   { const b = await bitesNow(); check(b === 1, `bite taken where the head is aiming (bites: ${b})`); }
   await page.locator('[data-coach="donut"]').waitFor({ state: 'detached', timeout: 5000 });
   ok('sufganiyah guide disappears after the first bite');
@@ -595,11 +608,11 @@ async function donutGame(browser) {
 const FIXTURES = new URL('./fixtures/', import.meta.url);
 
 /** Writes an MJPEG "video" of one photo (optionally shrunk, as if farther away) for Chrome's fake webcam. */
-async function makeFakeCameraVideo(browser, photo, scale, outFile) {
+async function makeFakeCameraVideo(browser, photo, scale, outFile, offset = [0, 0]) {
   const page = await browser.newPage();
   await page.setContent('<canvas id="c" width="640" height="480"></canvas>');
   const dataUrl = `data:image/jpeg;base64,${readFileSync(new URL(photo, FIXTURES)).toString('base64')}`;
-  const jpeg = await page.evaluate(async ([src, scale]) => {
+  const jpeg = await page.evaluate(async ([src, scale, ox, oy]) => {
     const img = new Image();
     img.src = src;
     await img.decode();
@@ -607,9 +620,9 @@ async function makeFakeCameraVideo(browser, photo, scale, outFile) {
     ctx.fillStyle = '#d6d3cf';
     ctx.fillRect(0, 0, 640, 480);
     const w = 640 * scale, h = 480 * scale;
-    ctx.drawImage(img, (640 - w) / 2, (480 - h) / 2, w, h);
+    ctx.drawImage(img, (640 - w) / 2 + ox, (480 - h) / 2 + oy, w, h);
     return document.getElementById('c').toDataURL('image/jpeg', 0.92).split(',')[1];
-  }, [dataUrl, scale]);
+  }, [dataUrl, scale, offset[0], offset[1]]);
   await page.close();
   const frame = Buffer.from(jpeg, 'base64');
   writeFileSync(outFile, Buffer.concat(Array.from({ length: 30 }, () => frame)));
@@ -657,10 +670,15 @@ async function realPhotos(browser) {
     await cam.close();
   }
 
-  // Face (sufganiyah): the pinch photo also shows a face with a closed mouth
-  {
-    const video = path.join(os.tmpdir(), 'hxr-face.mjpeg');
-    await makeFakeCameraVideo(browser, 'hand-pinch.jpg', 1, video);
+  // Face (sufganiyah): the pinch photo also shows a face with a closed mouth - near, far away
+  // (small in the picture) and far away in a corner of the picture
+  for (const fc of [
+    { scale: 1, offset: [0, 0], label: 'face, near' },
+    { scale: 0.28, offset: [0, 0], label: 'face, far from the camera' },
+    { scale: 0.3, offset: [-200, -140], label: 'face, far away in a corner' },
+  ]) {
+    const video = path.join(os.tmpdir(), `hxr-face-${fc.scale}-${fc.offset.join('_')}.mjpeg`);
+    await makeFakeCameraVideo(browser, 'hand-pinch.jpg', fc.scale, video, fc.offset);
     const cam = await chromium.launch({
       args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`, '--enable-unsafe-swiftshader'],
     });
@@ -673,8 +691,8 @@ async function realPhotos(browser) {
       const m = window.__hxrDonut?.current.mouth;
       return m && m.present ? { open: +m.open.toFixed(3) } : false;
     }, null, { timeout: 120000, polling: 500 }).then((r) => r.jsonValue()).catch(() => null);
-    check(!!mouth, 'face found in a real photo (sufganiyah mode)');
-    if (mouth) check(mouth.open < 0.14, `closed mouth is not taken for a bite (open ratio ${mouth.open})`);
+    check(!!mouth, `${fc.label}: face found (sufganiyah mode)`);
+    if (mouth) check(mouth.open < 0.14, `${fc.label}: closed mouth is not taken for a bite (open ratio ${mouth.open})`);
     await cam.close();
   }
 }

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, GameStep } from '../types';
-import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, PaletteIcon, QuestionIcon, ResetIcon } from './Icons';
+import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, PaletteIcon, QuestionIcon, ResetIcon, SettingsIcon } from './Icons';
 import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
 import { PinchCoach } from './PinchCoach';
-import { useDwellCountdown } from './dwellStore';
+import { useDonutCoachStep, useDwellCountdown } from './dwellStore';
 import { useCompactScreen } from './screen';
 
 interface UIOverlayProps {
@@ -37,6 +37,8 @@ interface UIOverlayProps {
   activity: Activity | null;
   setActivity: (activity: Activity | null) => void;
   onMenu: () => void;
+  showHand: boolean;
+  setShowHand: (v: boolean) => void;
   bites?: number;
   
   // Calibration
@@ -96,6 +98,12 @@ interface TranslationStrings {
   chooseMenorah: string;
   menorahStyle: string;
   whichCandle: string;
+  showHandLabel: string;
+  coachAimTitle: string;
+  coachAimBody: string;
+  coachBiteTitle: string;
+  coachBiteBody: string;
+  showHandHint: string;
   ordinals: string[];
   chooseActivity: string;
   actDonut: string;
@@ -173,6 +181,12 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     chooseMenorah: "בחרו חנוכייה:",
     menorahStyle: "סגנון חנוכייה",
     whichCandle: "איזה נר של חנוכה מדליקים?",
+    showHandLabel: "הצגת יד תלת־ממדית",
+    coachAimTitle: "הטבעת הוורודה היא הפה שלכם",
+    coachAimBody: "הזיזו את הראש כדי להביא אותה על הסופגנייה – היא תהפוך לירוקה",
+    coachBiteTitle: "מעולה! עכשיו נגסו",
+    coachBiteBody: "פתחו את הפה וסגרו. פה פתוח יותר = ביס גדול יותר",
+    showHandHint: "יד שמחקה את היד שלכם (במצב ידיים)",
     ordinals: ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שביעי", "שמיני"],
     chooseActivity: "מה רוצים לעשות?",
     actDonut: "לאכול סופגנייה",
@@ -252,6 +266,12 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     chooseMenorah: "Choose a menorah:",
     menorahStyle: "Menorah Style",
     whichCandle: "Which Hanukkah candle are you lighting?",
+    showHandLabel: "Show 3D hand",
+    coachAimTitle: "The pink ring is your mouth",
+    coachAimBody: "Move your head to bring it onto the sufganiyah - it turns green",
+    coachBiteTitle: "Great! Now take a bite",
+    coachBiteBody: "Open your mouth and close it. Wider open = bigger bite",
+    showHandHint: "A hand that mirrors yours (hand mode)",
     ordinals: ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"],
     chooseActivity: "What would you like to do?",
     actDonut: "Eat a sufganiyah",
@@ -345,6 +365,8 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     activity,
     setActivity,
     onMenu,
+    showHand,
+    setShowHand,
     bites = 0,
     showHitAreas, setShowHitAreas,
     hitAreaOpacity, setHitAreaOpacity,
@@ -384,6 +406,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   // --- Countdown on phones: bottom-left corner instead of next to the target ---
   const compact = useCompactScreen();
   const countdown = useDwellCountdown();
+  const donutCoach = useDonutCoachStep();
 
   // --- Quick menorah-style popover (in-game) ---
   const [isStyleOpen, setIsStyleOpen] = useState(false);
@@ -653,43 +676,35 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
       {step === GameStep.PLAYING && (
         <>
-            {/* Hand Lost Warning - Landscape optimized */}
+            {/* Tracking lost: a compact strip that does not cover the play area
+                (top on phones held upright and on desktop, bottom on phones held sideways) */}
             {!isHandDetected && !isWon && !showPinchCoach && (
-                <div className={`
-                    fixed z-50 pointer-events-none
-                    /* Default (Mobile Portrait) */
-                    inset-0 flex items-center justify-center
-                    
-                    /* Mobile Landscape: Bottom Center */
-                    landscape:inset-auto landscape:bottom-4 landscape:left-1/2 landscape:-translate-x-1/2
-                    
-                    /* Desktop (Restore Center) */
-                    md:inset-0 md:translate-x-0 md:flex md:items-center md:justify-center
-                `}>
-                    <div className={`
-                        bg-orange-600/90 text-white rounded-xl shadow-2xl border-2 border-orange-400 animate-pulse
-                        /* Default */
-                        px-8 py-4 max-w-md
-                        
-                        /* Mobile Landscape: Smaller and compact */
-                        landscape:px-4 landscape:py-2 landscape:max-w-sm landscape:border
-                        
-                        /* Desktop */
-                        md:px-8 md:py-4 md:max-w-md md:border-2
-                    `}>
-                        <div className={`
-                            flex flex-col items-center gap-2
-                            /* Mobile Landscape: Row to save vertical space */
-                            landscape:flex-row landscape:gap-3
-                            /* Desktop */
-                            md:flex-col md:gap-2
-                        `}>
-                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" 
-                                className="w-10 h-10 mb-1 landscape:w-6 landscape:h-6 landscape:mb-0 md:w-10 md:h-10 md:mb-1">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-                            </svg>
-                            <span className="text-xl font-bold landscape:text-sm md:text-xl">{isDonut ? t.donutLost : t.handLost}</span>
-                        </div>
+                <div
+                    data-warning="lost"
+                    className="fixed z-50 pointer-events-none left-1/2 -translate-x-1/2 top-6 phoneportrait:top-36 short:top-auto short:bottom-3 w-max max-w-[min(92vw,34rem)]"
+                >
+                    <div className="flex items-center gap-2 bg-orange-600/95 text-white rounded-xl shadow-2xl border border-orange-300 px-3 py-2">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-6 h-6 shrink-0 animate-pulse">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                        </svg>
+                        <span className="text-sm md:text-base font-bold leading-snug">{isDonut ? t.donutLost : t.handLost}</span>
+                    </div>
+                </div>
+            )}
+
+            {/* Sufganiyah first-time guide: same safe spot, never covering the sufganiyah or
+                running off the sides of the screen */}
+            {isDonut && !isWon && donutCoach && (
+                <div
+                    data-coach="donut"
+                    data-step={donutCoach}
+                    className="fixed z-50 pointer-events-none left-1/2 -translate-x-1/2 top-6 phoneportrait:top-36 short:top-auto short:bottom-3 w-[min(92vw,28rem)]"
+                >
+                    <div className={`rounded-2xl border-2 px-4 py-2.5 text-center shadow-2xl ${donutCoach === 'bite' ? 'border-green-400 bg-green-950/90' : 'border-pink-400 bg-slate-900/90'}`}>
+                        <p className={`font-bold text-sm md:text-base ${donutCoach === 'bite' ? 'text-green-200' : 'text-pink-200'}`}>
+                            {donutCoach === 'aim' ? t.coachAimTitle : t.coachBiteTitle}
+                        </p>
+                        <p className="text-white text-xs md:text-sm leading-snug">{donutCoach === 'aim' ? t.coachAimBody : t.coachBiteBody}</p>
                     </div>
                 </div>
             )}
@@ -798,10 +813,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     className="w-10 h-10 md:w-12 md:h-12 bg-slate-800/90 text-amber-400 rounded-full border border-amber-500/30 shadow-lg flex items-center justify-center hover:bg-slate-700 transition"
                     title={t.settings}
                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 011.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.56.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.893.149c-.425.07-.765.383-.93.78-.165.398-.143.854.107 1.204l-.527-.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 01-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.397.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 01-.12-1.45l.527-.737c.25-.35.273-.806.108-1.204-.165-.397-.505-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.107-1.204l-.527-.738a1.125 1.125 0 01.12-1.45l.773-.773a1.125 1.125 0 011.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    </svg>
+                    <SettingsIcon className="w-6 h-6 md:w-7 md:h-7" />
                  </button>
                  
                  {/* Quick Toggle Hand */}
@@ -855,6 +867,26 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                             </button>
                          </div>
                     </div>
+
+                    {/* Show the 3D hand */}
+                    <label className="flex items-center justify-between gap-3 p-2 rounded-lg bg-black/30 cursor-pointer">
+                        <span className="flex flex-col text-start">
+                            <span className="text-sm text-gray-200 font-bold">{t.showHandLabel}</span>
+                            <span className="text-xs text-gray-400">{t.showHandHint}</span>
+                        </span>
+                        <span className="relative inline-flex shrink-0">
+                            <input
+                                type="checkbox"
+                                role="switch"
+                                data-setting="show-hand"
+                                checked={showHand}
+                                onChange={(e) => setShowHand(e.target.checked)}
+                                className="peer sr-only"
+                            />
+                            <span className="w-11 h-6 rounded-full bg-slate-600 peer-checked:bg-amber-500 transition-colors" />
+                            <span className="absolute top-0.5 start-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 rtl:peer-checked:-translate-x-5" />
+                        </span>
+                    </label>
 
                     {/* Menorah style */}
                     <div className="flex flex-col gap-2">

@@ -49,6 +49,8 @@ interface GameSceneProps {
   /** null = nothing chosen yet (the menorah is shown as a backdrop) */
   activity?: Activity | null;
   lang?: 'he' | 'en';
+  /** Show the 3D hand mirroring the player's hand */
+  showHand?: boolean;
   onBiteProgress?: (bites: number) => void;
   
   // Calibration
@@ -75,6 +77,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
     theme = DEFAULT_THEME,
     activity = 'menorah',
     lang = 'he',
+    showHand = true,
     onBiteProgress,
     showHitAreas,
     hitAreaOpacity,
@@ -184,7 +187,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
                 <>
                   <HandManager debugMode={debugMode} onHandStatusChange={onHandStatusChange} />
                   <Suspense fallback={null}>
-                    <RealHand anchor="pinch" hidden={localIsWon} />
+                    <RealHand anchor="pinch" hidden={localIsWon || !showHand} />
                   </Suspense>
                 </>
             ) : (

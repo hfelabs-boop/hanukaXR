@@ -20,3 +20,22 @@ const subscribe = (listener: () => void) => {
 };
 
 export const useDwellCountdown = () => useSyncExternalStore(subscribe, () => current, () => null);
+
+// ---- Sufganiyah first-time guide step (set by the 3D game, shown by the 2D overlay) ----
+
+export type DonutCoachStep = 'aim' | 'bite' | null;
+let coachStep: DonutCoachStep = null;
+const coachListeners = new Set<() => void>();
+
+export const setDonutCoachStep = (step: DonutCoachStep) => {
+  if (step === coachStep) return;
+  coachStep = step;
+  coachListeners.forEach((l) => l());
+};
+
+const subscribeCoach = (listener: () => void) => {
+  coachListeners.add(listener);
+  return () => coachListeners.delete(listener);
+};
+
+export const useDonutCoachStep = () => useSyncExternalStore(subscribeCoach, () => coachStep, () => null);

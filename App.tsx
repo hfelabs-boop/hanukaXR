@@ -5,7 +5,6 @@ import { AudioContext as ThreeAudioContext } from 'three';
 import { Activity, GameStep } from './types';
 import { MenorahTheme, DEFAULT_THEME, isMenorahTheme } from './components/themes';
 import { isWebGLAvailable } from './components/quality';
-import { RotatePrompt } from './components/RotatePrompt';
 
 const THEME_STORAGE_KEY = 'hanukkah-xr-theme';
 
@@ -49,6 +48,22 @@ export default function App() {
   }, [menorahTheme]);
 
   const [webglSupported] = useState(isWebGLAvailable);
+
+  // Show the 3D hand that mirrors the player's hand (hand mode); remembered between visits
+  const [showHand, setShowHand] = useState(() => {
+    try {
+      return window.localStorage.getItem('hanukkah-xr-show-hand') !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('hanukkah-xr-show-hand', showHand ? 'on' : 'off');
+    } catch {
+      // ignore
+    }
+  }, [showHand]);
 
   // First choice: what to do - light the menorah or eat a sufganiyah (null = not chosen yet)
   const [activity, setActivity] = useState<Activity | null>(null);
@@ -228,6 +243,7 @@ export default function App() {
           theme={menorahTheme}
           activity={activity}
           lang={lang}
+          showHand={showHand}
           onBiteProgress={setBites}
           // Calibration Props
           showHitAreas={showHitAreas}
@@ -268,6 +284,8 @@ export default function App() {
             setMenorahTheme={setMenorahTheme}
             activity={activity}
             setActivity={setActivity}
+            showHand={showHand}
+            setShowHand={setShowHand}
             onMenu={handleMenu}
             bites={bites}
             // Calibration Props
@@ -286,8 +304,6 @@ export default function App() {
         />
       </div>
 
-      {/* Phones held upright: ask to turn the device sideways */}
-      <RotatePrompt lang={lang} />
     </div>
   );
 }

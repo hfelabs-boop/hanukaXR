@@ -48,8 +48,8 @@ const VP_W = VP_H * (VIEW.width / VIEW.height);
 const CANDLE_X = [-2.4, -1.8, -1.2, -0.6, 0.6, 1.2, 1.8, 2.4];
 const CANDLE_HIT_Y = 2.1; // App default candleHitHeight
 const SHAMASH_HIT_Y = 2.3; // App default shamashHitY
-const FLAME_TIP = 0.6; // flame tip offset above the held candle (upright)
-const BASE_OFFSET = -0.4; // base of the held candle relative to the pinch point
+const FLAME_TIP = 0.88; // flame tip above the pinch point (the Shamash is held near its bottom)
+const BASE_OFFSET = -0.12; // base of the held candle relative to the pinch point
 
 // Same mapping for any screen size (see cameraDistanceFor / playAreaFor in layout.ts)
 const handToImageFor = (w, h, x, y) => {
@@ -371,6 +371,16 @@ async function handGame(browser) {
   await page.waitForFunction(() => window.__hxrPositions.handPinch !== null, null, { timeout: 10000 });
   ok('3D hand follows the hand again after reset');
 
+  // Settings: the 3D hand can be turned off (and back on); the choice is remembered
+  await page.getByTitle('Settings').click();
+  await page.locator('[data-setting="show-hand"]').setChecked(false, { force: true });
+  await page.waitForFunction(() => window.__hxrPositions.handPinch === null, null, { timeout: 10000 });
+  check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-show-hand') === 'off'), 'settings: 3D hand can be hidden (and is remembered)');
+  await page.locator('[data-setting="show-hand"]').setChecked(true, { force: true });
+  await page.waitForFunction(() => window.__hxrPositions.handPinch !== null, null, { timeout: 10000 });
+  ok('settings: 3D hand shown again');
+  await page.getByText('✕').first().click();
+
   check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
   await context.close();
 }
@@ -443,7 +453,14 @@ async function allThemes(browser) {
 
 async function devices(browser) {
   console.log('\n[5] Phones and tablets');
+  // No "turn your phone" prompt: portrait is the base design
   const rotateHint = (page) => page.getByText('סובבו את הטלפון הצידה');
+  // Overlays (guides / warnings) must stay fully on screen
+  const overlaysOnScreen = (page) => page.evaluate(() =>
+    [...document.querySelectorAll('[data-coach], [data-warning], [data-countdown]')].every((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width === 0 || (r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1);
+    }));
   const noOverflow = (page) => page.evaluate(() =>
     document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight);
   const mobile = { isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
@@ -453,11 +470,9 @@ async function devices(browser) {
     const { page, context, errors } = await newPage(browser, {
       fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 390, height: 844 } },
     });
-    check(await rotateHint(page).isVisible(), 'phone portrait: rotate hint shown');
+    check(!(await rotateHint(page).isVisible()), 'phone portrait: no "turn your phone" prompt');
     await shot(page, '5-phone-portrait');
     await page.setViewportSize({ width: 844, height: 390 });
-    await rotateHint(page).waitFor({ state: 'hidden', timeout: 5000 });
-    ok('phone landscape: rotate hint gone');
     await shot(page, '5-phone-landscape-welcome');
     await startGame(page);
     await page.waitForFunction(() => window.__fake.handSends > 0, null, { timeout: 15000 });
@@ -486,14 +501,30 @@ async function devices(browser) {
     const { page, context, errors } = await newPage(browser, {
       fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 390, height: 844 } },
     });
-    await page.getByRole('button', { name: 'להמשיך בכל זאת במצב עומד' }).click();
     await shot(page, '5-phone-portrait-chooser');
-    check(!(await rotateHint(page).isVisible()), 'phone portrait: hint can be dismissed');
     await startGame(page);
     await page.evaluate(() => { window.__fake.hand = { lx: 0.5, ly: 0.9, pinch: false }; });
     await page.waitForTimeout(1500);
     await shot(page, '5-phone-portrait-game');
+    check(await page.locator('[data-coach="pinch"]').isVisible() && await overlaysOnScreen(page), 'phone portrait: pinch tutorial fully on screen');
     check(errors.length === 0, `phone portrait game: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+    await context.close();
+  }
+
+  // Phone, portrait, sufganiyah: warning and guide stay on screen
+  {
+    const { page, context, errors } = await newPage(browser, {
+      fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 390, height: 844 } },
+    });
+    await page.locator('[data-activity="donut"]').click();
+    await page.getByRole('button', { name: 'תנו גישה למצלמה כדי להתחיל' }).click();
+    await page.locator('[data-warning="lost"]').waitFor({ state: 'visible', timeout: 15000 });
+    check(await overlaysOnScreen(page), 'phone portrait: "can\'t see your face" warning fully on screen');
+    await page.evaluate(() => { window.__fake.face = { nx: 0.2, ny: 0.5, open: false }; });
+    await page.locator('[data-coach="donut"]').waitFor({ state: 'visible', timeout: 15000 });
+    check(await overlaysOnScreen(page), 'phone portrait: sufganiyah guide fully on screen');
+    await shot(page, '5-phone-portrait-donut');
+    check(errors.length === 0, `phone portrait sufganiyah: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
     await context.close();
   }
 
@@ -502,7 +533,7 @@ async function devices(browser) {
     const { page, context, errors } = await newPage(browser, {
       fakeMediapipe: true, contextOptions: { ...mobile, viewport: { width: 820, height: 1180 } },
     });
-    check(!(await rotateHint(page).isVisible()), 'tablet portrait: no rotate hint');
+    check(!(await rotateHint(page).isVisible()), 'tablet portrait: no "turn your phone" prompt');
     await startGame(page);
     await page.evaluate(() => { window.__fake.hand = { lx: 0.5, ly: 0.9, pinch: false }; });
     await page.waitForTimeout(1500);
@@ -557,13 +588,21 @@ async function donutGame(browser) {
   check(await bitesNow() === 0, 'no bite when aiming away from the sufganiyah');
 
   // Aim at the middle with a small opening: a small bite
-  for (let attempt = 0; attempt < 3 && (await bitesNow()) < 1; attempt++) await chew(0.5, 0.5, 0.011);
+  // Chew until the bite count reaches `n` (waiting for each bite to register before retrying:
+  // on slow software rendering it can take a moment)
+  const chewUntil = async (n, nx, ny, open) => {
+    for (let attempt = 0; attempt < 3 && (await bitesNow()) < n; attempt++) {
+      await chew(nx, ny, open);
+      await page.waitForFunction((k) => Number(document.body.dataset.bites) >= k, n, { timeout: 5000 }).catch(() => {});
+    }
+  };
+  await chewUntil(1, 0.5, 0.5, 0.011);
   { const b = await bitesNow(); check(b === 1, `bite taken where the head is aiming (bites: ${b})`); }
   await page.locator('[data-coach="donut"]').waitFor({ state: 'detached', timeout: 5000 });
   ok('sufganiyah guide disappears after the first bite');
   const smallBite = await page.evaluate(() => Number(document.body.dataset.lastBiteRadius));
   // A wide-open mouth: a big bite
-  for (let attempt = 0; attempt < 3 && (await bitesNow()) < 2; attempt++) await chew(0.45, 0.5, 0.024);
+  await chewUntil(2, 0.45, 0.5, 0.024);
   const bigBite = await page.evaluate(() => Number(document.body.dataset.lastBiteRadius));
   check(bigBite > smallBite * 1.5, `wider mouth = bigger bite (small ${smallBite}, big ${bigBite})`);
 

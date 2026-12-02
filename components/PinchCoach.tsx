@@ -154,7 +154,7 @@ export const PinchCoach: React.FC<PinchCoachProps> = ({ lang, onDone }) => {
     <div
       data-coach="pinch"
       data-stage={stage}
-      className={`fixed z-[55] left-1/2 -translate-x-1/2 bottom-6 short:bottom-2 max-md:portrait:top-28 max-md:portrait:bottom-auto
+      className={`fixed z-[55] left-1/2 -translate-x-1/2 bottom-6 short:bottom-2 phoneportrait:top-36 phoneportrait:bottom-auto
         w-[min(92vw,30rem)] short:w-[min(48vw,26rem)] pointer-events-auto
         rounded-2xl border-2 ${success ? 'border-green-400 bg-green-950/90' : 'border-amber-400 bg-slate-900/95'} shadow-2xl p-3 md:p-4 text-start`}
       dir={lang === 'he' ? 'rtl' : 'ltr'}

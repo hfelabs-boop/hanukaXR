@@ -1,8 +1,8 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Billboard, Html } from '@react-three/drei';
+import { Billboard } from '@react-three/drei';
 import { AudioContext as ThreeAudioContext, Color, Group, MathUtils, Mesh, MeshBasicMaterial, Vector3 } from 'three';
-import { keepOnScreen } from './screen';
+import { setDonutCoachStep } from './dwellStore';
 import { donutStore } from './DonutTracker';
 import { Confetti } from './Confetti';
 import { playAreaFor } from './layout';
@@ -151,19 +151,6 @@ const playCrunch = () => {
 
 type CoachStep = 'aim' | 'bite' | 'done';
 
-const COACH_TEXT: Record<'he' | 'en', Record<'aim' | 'bite', { title: string; body: string }>> = {
-  he: {
-    aim: { title: 'זו הטבעת של הפה שלכם', body: 'הזיזו את הראש כדי להביא אותה על הסופגנייה' },
-    bite: { title: 'מעולה! עכשיו נגסו', body: 'פתחו את הפה וסגרו. פה פתוח יותר = ביס גדול יותר' },
-  },
-  en: {
-    aim: { title: 'This ring is your mouth', body: 'Move your head to bring it onto the sufganiyah' },
-    bite: { title: 'Great! Now take a bite', body: 'Open your mouth and close it. Wider open = bigger bite' },
-  },
-};
-
-const coachPosition = keepOnScreen(110);
-
 const RING_IDLE = new Color(2.4, 0.5, 0.7); // pink: not over the sufganiyah
 const RING_ON_TARGET = new Color(0.5, 2.4, 0.9); // green: a bite would land
 
@@ -174,7 +161,7 @@ interface DonutGameProps {
   onProgress?: (percent: number) => void;
 }
 
-export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProgress }) => {
+export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   const size = useThree((state) => state.size);
   const donutRef = useRef<Group>(null);
   const aimRef = useRef<Group>(null);
@@ -187,7 +174,6 @@ export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProg
   const ringMaterialRef = useRef<MeshBasicMaterial>(null);
   const dotMaterialRef = useRef<MeshBasicMaterial>(null);
   // First-time guide: point at the ring until it is on the sufganiyah, then explain biting
-  const [coach, setCoach] = useState<CoachStep>('aim');
   const coachRef = useRef<CoachStep>('aim');
   const lastBiteTime = useRef(0);
   const wobble = useRef(0);
@@ -218,6 +204,7 @@ export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProg
   useEffect(() => {
     if (finished) onWin?.();
   }, [finished, onWin]);
+  useEffect(() => () => setDonutCoachStep(null), []);
 
   useFrame((state, delta) => {
     const { mouth } = donutStore.current;
@@ -236,6 +223,8 @@ export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProg
 
     // --- Aim ring: follows the head (mirrored, amplified so small head movements are enough)
     aim.visible = mouth.present;
+    // First-time guide (drawn by the overlay): only while a face is seen
+    setDonutCoachStep(mouth.present && coachRef.current !== 'done' ? coachRef.current : null);
     if (!mouth.present) {
       armed.current = false;
       peakOpen.current = 0;
@@ -288,7 +277,6 @@ export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProg
     // First-time guide
     if (coachRef.current === 'aim' && hit) {
       coachRef.current = 'bite';
-      setCoach('bite');
     }
 
     if (armed.current && mouth.open < MOUTH_CLOSED && now - lastBiteTime.current > 0.3) {
@@ -310,7 +298,6 @@ export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProg
       setCrumbBursts((list) => [...list.slice(-12), { id, origin: donut.localToWorld(v.p.clone()) }]);
       if (coachRef.current !== 'done') {
         coachRef.current = 'done';
-        setCoach('done');
       }
     }
   });
@@ -341,23 +328,6 @@ export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProg
           </mesh>
         </Billboard>
 
-        {/* First-time guide, attached above the ring (below it would collide with the
-            camera preview in the bottom corner) */}
-        {coach !== 'done' && !finished && (
-          <Html position={[0, 0.95, 0]} center calculatePosition={coachPosition} zIndexRange={[60, 0]} style={{ pointerEvents: 'none' }}>
-            <div
-              data-coach="donut"
-              data-step={coach}
-              dir={lang === 'he' ? 'rtl' : 'ltr'}
-              className={`w-60 md:w-72 rounded-2xl border-2 px-3 py-2 text-center shadow-2xl ${coach === 'bite' ? 'border-green-400 bg-green-950/90' : 'border-pink-400 bg-slate-900/90'}`}
-            >
-              <p className={`font-bold text-sm md:text-base ${coach === 'bite' ? 'text-green-200' : 'text-pink-200'}`}>
-                {COACH_TEXT[lang][coach].title}{coach === 'aim' ? ' ⬇' : ''}
-              </p>
-              <p className="text-white text-xs md:text-sm leading-snug">{COACH_TEXT[lang][coach].body}</p>
-            </div>
-          </Html>
-        )}
       </group>
 
       {finished && <Confetti />}

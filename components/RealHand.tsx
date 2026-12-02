@@ -3,14 +3,12 @@ import { useFrame, useThree } from '@react-three/fiber';
 import {
   BufferAttribute,
   BufferGeometry,
-  CylinderGeometry,
-  DoubleSide,
+  Color,
   Group,
   InstancedMesh,
   MathUtils,
+  Matrix4,
   MeshPhysicalMaterial,
-  Object3D,
-  Quaternion,
   SphereGeometry,
   Vector3,
 } from 'three';
@@ -18,16 +16,18 @@ import { debugPositions, getSmoothedPinch, handPoseStore } from './tracking';
 import { playAreaFor } from './layout';
 
 // =========================================================================================
-// A 3D hand that mirrors the player's hand, drawn DIRECTLY from the hand model the camera
-// tracks (MediaPipe's 21 landmarks): rounded, tapered fingers between the tracked joints, a
-// solid palm between the wrist and the knuckles. Nothing is re-targeted onto a foreign
-// skeleton, so the fingers always bend exactly like the player's.
+// A natural-looking 3D hand that mirrors the player's hand, built every frame directly from
+// the hand model the camera tracks (MediaPipe's 21 landmarks):
+//   - each finger is ONE continuous skin surface swept along a smooth curve through the
+//     tracked joints (no segments or seams), tapering to a rounded fingertip with a nail
+//   - a soft palm with rounded edges, a fleshy thumb base and the start of the wrist
+//   - skin shading with a little extra redness at the fingertips and knuckles
+// Nothing is re-targeted onto a foreign skeleton, so it always bends exactly like the
+// player's hand.
 //
 // First-person view: shown the way you see your own hand - the camera's view mirrored
 // left-right AND flipped in depth (the two flips cancel out, so it is your actual hand).
-//
-// Size is fixed in scene units (not taken from how big the hand looks to the camera) so the
-// hand stays in proportion to the candle and the menorah.
+// Size is fixed in scene units, so the hand stays in proportion to the candles.
 // =========================================================================================
 
 // Scene units per metre (a Hanukkah candle of ~10 cm is 0.8 units tall in this scene)
@@ -36,69 +36,245 @@ const HAND_SCALE = 8;
 const PALM_LENGTH = 0.09 * HAND_SCALE;
 // Depth from a single camera is rough; it is damped so the hand does not look warped
 const DEPTH_WEIGHT = 0.6;
+const m = (metres: number) => metres * HAND_SCALE;
 
-// Finger bones as [from, to, radius at "from", radius at "to"] (metres, before HAND_SCALE)
-const FINGER_BONES: [number, number, number, number][] = [
-  // thumb
-  [1, 2, 0.0115, 0.0105], [2, 3, 0.0105, 0.0098], [3, 4, 0.0098, 0.0088],
-  // index
-  [5, 6, 0.0098, 0.0092], [6, 7, 0.0092, 0.0085], [7, 8, 0.0085, 0.0078],
-  // middle
-  [9, 10, 0.0102, 0.0095], [10, 11, 0.0095, 0.0087], [11, 12, 0.0087, 0.0079],
-  // ring
-  [13, 14, 0.0095, 0.0089], [14, 15, 0.0089, 0.0082], [15, 16, 0.0082, 0.0075],
-  // pinky
-  [17, 18, 0.0085, 0.0079], [18, 19, 0.0079, 0.0072], [19, 20, 0.0072, 0.0066],
+const RING = 18; // vertices around each tube
+const SAMPLES_PER_SEGMENT = 6;
+const CAP_RINGS = 5;
+
+interface FingerDef {
+  /** landmark indices from the base (inside the palm) to the tip */
+  joints: number[];
+  /** radius (metres) at each joint */
+  radii: number[];
+  /** where the tube starts: blended from the first joint towards this landmark (into the palm) */
+  baseTowards: number;
+  baseBlend: number;
+}
+
+const FINGERS: FingerDef[] = [
+  // thumb: starts low in the palm so it forms the fleshy thumb base
+  { joints: [1, 2, 3, 4], radii: [0.0165, 0.0128, 0.0112, 0.0098], baseTowards: 0, baseBlend: 0.45 },
+  { joints: [5, 6, 7, 8], radii: [0.0108, 0.0098, 0.0089, 0.0081], baseTowards: 0, baseBlend: 0.12 },
+  { joints: [9, 10, 11, 12], radii: [0.0112, 0.0101, 0.0092, 0.0083], baseTowards: 0, baseBlend: 0.12 },
+  { joints: [13, 14, 15, 16], radii: [0.0104, 0.0096, 0.0088, 0.008], baseTowards: 0, baseBlend: 0.12 },
+  { joints: [17, 18, 19, 20], radii: [0.0094, 0.0086, 0.0079, 0.0072], baseTowards: 0, baseBlend: 0.14 },
 ];
-// Rim of the palm (rounded edges around the palm plate)
-const PALM_RIM: [number, number, number, number][] = [
-  [0, 1, 0.016, 0.0125], [0, 17, 0.015, 0.011], [5, 9, 0.0105, 0.0105], [9, 13, 0.0105, 0.0098],
-  [13, 17, 0.0098, 0.0092], [1, 5, 0.0105, 0.0098],
-];
-const BONES = [...FINGER_BONES, ...PALM_RIM];
-// Every bone in the tables tapers by about this much from one end to the other
-const BONE_TAPER = 0.92;
 
-// Joint spheres (rounded knuckles / fingertips): exactly as thick as the thickest bone end
-// meeting there, so fingers flow smoothly through the joints without rings
-const JOINTS: [number, number][] = Array.from({ length: 21 }, (_, joint) => {
-  let r = 0;
-  for (const [i, j, ra] of BONES) {
-    if (i === joint) r = Math.max(r, ra);
-    if (j === joint) r = Math.max(r, ra * BONE_TAPER);
-  }
-  return [joint, r] as [number, number];
-});
+const SKIN = new Color('#e9b496');
+const SKIN_WARM = new Color('#e8957f'); // fingertips / knuckles
+const SKIN_PALM_EDGE = new Color('#e5a88c');
 
+// ------------------------------------------------------------------------------------------
+// Swept tube with a rounded end cap, rebuilt in place every frame (no allocations)
+// ------------------------------------------------------------------------------------------
 
+class Tube {
+  readonly geometry = new BufferGeometry();
+  private positions: Float32Array;
+  private normals: Float32Array;
+  private colors: Float32Array;
+  readonly rings: number;
+  // scratch
+  private t = new Vector3();
+  private n = new Vector3();
+  private b = new Vector3();
+  private p = new Vector3();
+  private prevN = new Vector3();
 
-// Palm: a soft "pillow" surface spanning the wrist and the four knuckles, built from a grid
-// (front and back sheets that meet at the rim, where rounded rim bones cover the edge).
-const GRID_U = 9; // across the palm (index side -> little-finger side)
-const GRID_V = 8; // along the palm (wrist -> knuckles)
-const PALM_HALF_THICKNESS = 0.0125; // metres, in the middle of the palm
-
-const createPalmGeometry = () => {
-  const geometry = new BufferGeometry();
-  const perSheet = GRID_U * GRID_V;
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(perSheet * 2 * 3), 3));
-  const index: number[] = [];
-  for (let sheet = 0; sheet < 2; sheet++) {
-    const o = sheet * perSheet;
-    for (let v = 0; v < GRID_V - 1; v++) {
-      for (let u = 0; u < GRID_U - 1; u++) {
-        const i0 = o + v * GRID_U + u;
-        const i1 = i0 + 1;
-        const i2 = i0 + GRID_U;
-        const i3 = i2 + 1;
-        if (sheet === 0) index.push(i0, i2, i1, i1, i2, i3);
-        else index.push(i0, i1, i2, i1, i3, i2);
+  constructor(readonly samples: number, readonly capped: boolean, closed = false) {
+    this.rings = samples + (capped ? CAP_RINGS : 0);
+    const verts = this.rings * RING + (capped ? 1 : 0);
+    this.positions = new Float32Array(verts * 3);
+    this.normals = new Float32Array(verts * 3);
+    this.colors = new Float32Array(verts * 3);
+    this.geometry.setAttribute('position', new BufferAttribute(this.positions, 3));
+    this.geometry.setAttribute('normal', new BufferAttribute(this.normals, 3));
+    this.geometry.setAttribute('color', new BufferAttribute(this.colors, 3));
+    const index: number[] = [];
+    const ringCount = closed ? this.rings : this.rings - 1;
+    for (let r = 0; r < ringCount; r++) {
+      const r2 = (r + 1) % this.rings;
+      for (let k = 0; k < RING; k++) {
+        const k2 = (k + 1) % RING;
+        const a = r * RING + k;
+        const b = r * RING + k2;
+        const c = r2 * RING + k;
+        const d = r2 * RING + k2;
+        index.push(a, b, c, b, d, c); // counter-clockwise seen from outside
       }
     }
+    if (capped) {
+      const tip = this.rings * RING;
+      const last = (this.rings - 1) * RING;
+      for (let k = 0; k < RING; k++) index.push(last + k, last + ((k + 1) % RING), tip);
+    }
+    this.geometry.setIndex(index);
   }
-  geometry.setIndex(index);
-  return geometry;
+
+  /**
+   * Rebuilds the surface along `centers` (one per sample) with `radii`; `color(i)` gives the
+   * skin tint per sample. Uses parallel-transport frames so the tube never twists.
+   */
+  /**
+   * `flatten`: optional axis along which the cross-section is squashed (`flattenAmount` < 1),
+   * e.g. the palm normal for the flat back of the hand; the other direction widens a little.
+   */
+  update(
+    centers: Vector3[],
+    radii: number[],
+    color: (i: number, out: Color) => void,
+    closed = false,
+    flatten: Vector3 | null = null,
+    flattenAmount = 1,
+  ) {
+    const { t, n, b, p, prevN } = this;
+    const pos = this.positions;
+    const nor = this.normals;
+    const col = this.colors;
+    const tint = tmpColor;
+    const count = this.samples;
+    let v = 0;
+    const writeRing = (c: Vector3, r: number, normalScale: number, offsetAlongT: number) => {
+      for (let k = 0; k < RING; k++) {
+        const a = (k / RING) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        p.copy(n).multiplyScalar(ca).addScaledVector(b, sa); // unit radial direction
+        let nx = p.x * normalScale + t.x * offsetAlongT;
+        let ny = p.y * normalScale + t.y * offsetAlongT;
+        let nz = p.z * normalScale + t.z * offsetAlongT;
+        if (flatten) {
+          // elliptical cross-section: squash along `flatten`, widen across it
+          const along = p.dot(flatten);
+          p.addScaledVector(flatten, along * (flattenAmount - 1)).multiplyScalar(1 + (1 - flattenAmount) * 0.35);
+          // normal of an ellipse: the squashed axis gets a larger share
+          const nAlong = nx * flatten.x + ny * flatten.y + nz * flatten.z;
+          const boost = nAlong * (1 / flattenAmount - 1);
+          nx += flatten.x * boost;
+          ny += flatten.y * boost;
+          nz += flatten.z * boost;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          nx /= len;
+          ny /= len;
+          nz /= len;
+        }
+        pos[v * 3] = c.x + p.x * r;
+        pos[v * 3 + 1] = c.y + p.y * r;
+        pos[v * 3 + 2] = c.z + p.z * r;
+        nor[v * 3] = nx;
+        nor[v * 3 + 1] = ny;
+        nor[v * 3 + 2] = nz;
+        col[v * 3] = tint.r;
+        col[v * 3 + 1] = tint.g;
+        col[v * 3 + 2] = tint.b;
+        v++;
+      }
+    };
+
+    for (let i = 0; i < count; i++) {
+      // tangent (closed loops wrap around)
+      const prev = centers[closed ? (i - 1 + count) % count : Math.max(0, i - 1)];
+      const next = centers[closed ? (i + 1) % count : Math.min(count - 1, i + 1)];
+      t.subVectors(next, prev);
+      if (t.lengthSq() < 1e-12) t.set(0, 1, 0);
+      t.normalize();
+      if (i === 0) {
+        // any vector perpendicular to the tangent
+        n.set(Math.abs(t.y) < 0.9 ? 0 : 1, Math.abs(t.y) < 0.9 ? 1 : 0, 0);
+      } else {
+        n.copy(prevN);
+      }
+      n.addScaledVector(t, -n.dot(t)).normalize();
+      b.crossVectors(t, n);
+      prevN.copy(n);
+      color(i, tint);
+      writeRing(centers[i], radii[i], 1, 0);
+    }
+
+    if (this.capped) {
+      // rounded tip: rings shrinking on a quarter circle, then the very tip
+      const last = centers[count - 1];
+      const r = radii[count - 1];
+      color(count - 1, tint);
+      for (let j = 1; j <= CAP_RINGS; j++) {
+        const theta = (j / (CAP_RINGS + 1)) * (Math.PI / 2);
+        p.copy(last).addScaledVector(t, Math.sin(theta) * r);
+        const c = tmpCenter.copy(p);
+        writeRing(c, Math.cos(theta) * r, Math.cos(theta), Math.sin(theta));
+      }
+      pos[v * 3] = last.x + t.x * r;
+      pos[v * 3 + 1] = last.y + t.y * r;
+      pos[v * 3 + 2] = last.z + t.z * r;
+      nor[v * 3] = t.x;
+      nor[v * 3 + 1] = t.y;
+      nor[v * 3 + 2] = t.z;
+      col[v * 3] = tint.r;
+      col[v * 3 + 1] = tint.g;
+      col[v * 3 + 2] = tint.b;
+    }
+
+    (this.geometry.getAttribute('position') as BufferAttribute).needsUpdate = true;
+    (this.geometry.getAttribute('normal') as BufferAttribute).needsUpdate = true;
+    (this.geometry.getAttribute('color') as BufferAttribute).needsUpdate = true;
+    this.geometry.computeBoundingSphere();
+  }
+
+  /** Direction of the tube at its end (valid after update) */
+  get endTangent() {
+    return this.t;
+  }
+
+  dispose() {
+    this.geometry.dispose();
+  }
+}
+
+const tmpColor = new Color();
+const tmpCenter = new Vector3();
+
+/** Catmull-Rom through `pts`, `perSegment` samples per segment, into `out` / `outR`. */
+const sampleSpline = (pts: Vector3[], radii: number[], perSegment: number, out: Vector3[], outR: number[]) => {
+  let o = 0;
+  const n = pts.length;
+  for (let s = 0; s < n - 1; s++) {
+    const p0 = pts[Math.max(0, s - 1)];
+    const p1 = pts[s];
+    const p2 = pts[s + 1];
+    const p3 = pts[Math.min(n - 1, s + 2)];
+    for (let j = 0; j < perSegment; j++) {
+      const t = j / perSegment;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const f0 = -0.5 * t3 + t2 - 0.5 * t;
+      const f1 = 1.5 * t3 - 2.5 * t2 + 1;
+      const f2 = -1.5 * t3 + 2 * t2 + 0.5 * t;
+      const f3 = 0.5 * t3 - 0.5 * t2;
+      out[o].set(
+        p0.x * f0 + p1.x * f1 + p2.x * f2 + p3.x * f3,
+        p0.y * f0 + p1.y * f1 + p2.y * f2 + p3.y * f3,
+        p0.z * f0 + p1.z * f1 + p2.z * f2 + p3.z * f3,
+      );
+      outR[o] = MathUtils.lerp(radii[s], radii[s + 1], t);
+      o++;
+    }
+  }
+  out[o].copy(pts[n - 1]);
+  outR[o] = radii[n - 1];
 };
+
+// Finger tubes: base point + 4 joints = 4 segments
+const FINGER_SAMPLES = 4 * SAMPLES_PER_SEGMENT + 1;
+
+// Palm: four overlapping rounded forms from the wrist to each knuckle (the metacarpals).
+// They merge into a solid, rounded back of the hand with the soft ridges of a real one.
+const METACARPALS: { knuckle: number; wristSpread: number; radii: [number, number] }[] = [
+  { knuckle: 5, wristSpread: -0.5, radii: [0.0158, 0.0138] },
+  { knuckle: 9, wristSpread: -0.17, radii: [0.0165, 0.0142] },
+  { knuckle: 13, wristSpread: 0.17, radii: [0.0158, 0.0136] },
+  { knuckle: 17, wristSpread: 0.5, radii: [0.015, 0.0122] },
+];
+const PALM_SAMPLES = 3 * SAMPLES_PER_SEGMENT + 1;
 
 interface RealHandProps {
   /** Which point of the hand is pinned to the tracked position: the pinch point or the palm */
@@ -108,57 +284,66 @@ interface RealHandProps {
   clampY?: [number, number];
   /** Depth of the anchor point in the scene */
   z?: number;
-  /** Hide the hand (e.g. once the game is over) */
+  /** Hide the hand (e.g. once the game is over, or turned off in the settings) */
   hidden?: boolean;
 }
 
 export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY = [-1, 4], z = 0.3, hidden = false }) => {
   const size = useThree((state) => state.size);
   const groupRef = useRef<Group>(null);
-  const bonesRef = useRef<InstancedMesh>(null);
-  const jointsRef = useRef<InstancedMesh>(null);
+  const nailsRef = useRef<InstancedMesh>(null);
 
   const skin = useMemo(
     () =>
       new MeshPhysicalMaterial({
-        color: '#e3ab8a',
-        roughness: 0.55,
+        vertexColors: true,
+        roughness: 0.5,
         metalness: 0,
-        sheen: 0.7,
-        sheenColor: '#ff9a82',
-        sheenRoughness: 0.5,
-        clearcoat: 0.08,
-        clearcoatRoughness: 0.6,
-        envMapIntensity: 0.55,
-        emissive: '#4a1f12', // fakes light scattering under the skin
-        emissiveIntensity: 0.35,
+        sheen: 0.6,
+        sheenColor: '#ffb4a0',
+        sheenRoughness: 0.45,
+        clearcoat: 0.06,
+        clearcoatRoughness: 0.5,
+        envMapIntensity: 0.6,
+        emissive: '#3a160c', // fakes light scattering under the skin
+        emissiveIntensity: 0.3,
       }),
     [],
   );
-  const geometries = useMemo(
+  const nailMaterial = useMemo(
+    () =>
+      new MeshPhysicalMaterial({
+        color: '#f0c3b5',
+        roughness: 0.28,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+        sheen: 0.4,
+        sheenColor: '#ffe2d8',
+        envMapIntensity: 0.7,
+        emissive: '#3a160c',
+        emissiveIntensity: 0.2,
+      }),
+    [],
+  );
+  const parts = useMemo(
     () => ({
-      // tapers towards the far joint; scaled per bone so each end meets its joint sphere
-      bone: new CylinderGeometry(BONE_TAPER, 1, 1, 20, 1, true),
-      joint: new SphereGeometry(1, 18, 14),
-      palm: createPalmGeometry(),
+      fingers: FINGERS.map(() => new Tube(FINGER_SAMPLES, true)),
+      palm: METACARPALS.map(() => new Tube(PALM_SAMPLES, true)),
+      wrist: new Tube(SAMPLES_PER_SEGMENT + 1, true),
+      nail: new SphereGeometry(1, 16, 10),
     }),
     [],
   );
-  // The palm plate is seen from both sides (palm or back of the hand towards the viewer)
-  const palmSkin = useMemo(() => {
-    const m = skin.clone();
-    m.side = DoubleSide;
-    return m;
-  }, [skin]);
   useEffect(
     () => () => {
       skin.dispose();
-      palmSkin.dispose();
-      geometries.bone.dispose();
-      geometries.joint.dispose();
-      geometries.palm.dispose();
+      nailMaterial.dispose();
+      parts.fingers.forEach((f) => f.dispose());
+      parts.palm.forEach((t) => t.dispose());
+      parts.wrist.dispose();
+      parts.nail.dispose();
     },
-    [skin, palmSkin, geometries],
+    [skin, nailMaterial, parts],
   );
 
   // Scratch objects (no allocations in the render loop)
@@ -169,23 +354,27 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
       hasSmoothed: false,
       anchorImg: new Vector3(),
       mid: new Vector3(),
-      dir: new Vector3(),
       normal: new Vector3(),
-      centre: new Vector3(),
+      dorsal: new Vector3(),
       a: new Vector3(),
       b: new Vector3(),
-      q: new Quaternion(),
-      dummy: new Object3D(),
+      c: new Vector3(),
+      ctrl: Array.from({ length: 6 }, () => new Vector3()),
+      ctrlR: [0, 0, 0, 0, 0, 0],
+      samples: Array.from({ length: FINGER_SAMPLES + 1 }, () => new Vector3()),
+      sampleR: new Array(FINGER_SAMPLES + 1).fill(0),
+      mat: new Matrix4(),
+      x: new Vector3(),
+      y: new Vector3(),
+      zAxis: new Vector3(),
     }),
     [],
   );
-  const UP = useMemo(() => new Vector3(0, 1, 0), []);
 
   useFrame((state, delta) => {
     const group = groupRef.current;
-    const bones = bonesRef.current;
-    const joints = jointsRef.current;
-    if (!group || !bones || !joints) return;
+    const nails = nailsRef.current;
+    if (!group || !nails) return;
     const pose = handPoseStore.current;
     // Pinch anchor: the exact smoothed point the held Shamash uses (shared per frame)
     const pinchPoint = anchor === 'pinch' ? getSmoothedPinch(state.clock.elapsedTime, delta) : null;
@@ -199,23 +388,23 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     // --- Landmarks -> scene space, relative to the anchor point ---
     const lm = pose.landmarks;
     const area = playAreaFor(size.width, size.height);
-    const a = tmp.anchorImg;
-    if (anchor === 'pinch') a.set((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2, (lm[4].z + lm[8].z) / 2);
-    else a.set((lm[0].x + lm[5].x + lm[17].x) / 3, (lm[0].y + lm[5].y + lm[17].y) / 3, (lm[0].z + lm[5].z + lm[17].z) / 3);
-    const anchorX = pinchPoint ? pinchPoint.x : MathUtils.clamp((0.5 - a.x) * area.width * 1.4, -clampX, clampX);
-    const anchorY = pinchPoint ? pinchPoint.y : MathUtils.clamp((0.5 - a.y) * area.height * 1.4, clampY[0], clampY[1]);
+    const an = tmp.anchorImg;
+    if (anchor === 'pinch') an.set((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2, (lm[4].z + lm[8].z) / 2);
+    else an.set((lm[0].x + lm[5].x + lm[17].x) / 3, (lm[0].y + lm[5].y + lm[17].y) / 3, (lm[0].z + lm[5].z + lm[17].z) / 3);
+    const anchorX = pinchPoint ? pinchPoint.x : MathUtils.clamp((0.5 - an.x) * area.width * 1.4, -clampX, clampX);
+    const anchorY = pinchPoint ? pinchPoint.y : MathUtils.clamp((0.5 - an.y) * area.height * 1.4, clampY[0], clampY[1]);
 
-    // Image -> metric-free hand shape (mirrored on X, depth flipped = first person)
+    // Image -> hand shape (mirrored on X, depth flipped = first person)
     for (let i = 0; i < 21; i++) {
-      tmp.raw[i].set(-(lm[i].x - a.x) * pose.aspect, -(lm[i].y - a.y), (lm[i].z - a.z) * pose.aspect * DEPTH_WEIGHT);
+      tmp.raw[i].set(-(lm[i].x - an.x) * pose.aspect, -(lm[i].y - an.y), (lm[i].z - an.z) * pose.aspect * DEPTH_WEIGHT);
     }
     // Fixed real-world size: scale so the palm has an adult length in scene units
-    const palm = tmp.raw[0].distanceTo(tmp.raw[9]);
-    if (palm < 1e-5) {
+    const palmLen = tmp.raw[0].distanceTo(tmp.raw[9]);
+    if (palmLen < 1e-5) {
       group.visible = false;
       return;
     }
-    const s = PALM_LENGTH / palm;
+    const s = PALM_LENGTH / palmLen;
     const k = 1 - Math.pow(0.5, Math.min(delta, 0.25) * 60); // smoothing against jitter
     for (let i = 0; i < 21; i++) {
       tmp.raw[i].multiplyScalar(s);
@@ -225,61 +414,95 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     tmp.hasSmoothed = true;
     const P = tmp.pts;
 
-    // --- Bones: tapered cylinders between joints ---
-    const d = tmp.dummy;
-    BONES.forEach(([i, j, ra, rb], n) => {
-      tmp.dir.subVectors(P[j], P[i]);
-      const len = tmp.dir.length();
-      d.position.addVectors(P[i], P[j]).multiplyScalar(0.5);
-      if (len > 1e-6) d.quaternion.setFromUnitVectors(UP, tmp.dir.multiplyScalar(1 / len));
-      const r = ra * HAND_SCALE;
-      d.scale.set(r, len, r);
-      d.updateMatrix();
-      bones.setMatrixAt(n, d.matrix);
-    });
-    bones.instanceMatrix.needsUpdate = true;
-
-    // --- Joints: spheres (knuckles, fingertips) ---
-    d.quaternion.identity();
-    JOINTS.forEach(([i, r], n) => {
-      d.position.copy(P[i]);
-      d.scale.setScalar(r * HAND_SCALE);
-      d.updateMatrix();
-      joints.setMatrixAt(n, d.matrix);
-    });
-    joints.instanceMatrix.needsUpdate = true;
-
-    // --- Palm plate ---
-    const posAttr = geometries.palm.getAttribute('position') as BufferAttribute;
+    // Palm normal, and the back-of-hand ("dorsal") direction for the nails. In this
+    // (mirrored, first-person) space the cross product points to the palm side of a right hand
+    // and to the back of a left hand.
     tmp.a.subVectors(P[5], P[0]);
     tmp.b.subVectors(P[17], P[0]);
     tmp.normal.crossVectors(tmp.a, tmp.b).normalize();
-    // Wrist edge: narrower than the knuckles, centred on the wrist
-    tmp.b.subVectors(P[17], P[5]).multiplyScalar(0.3);
-    const knuckles = [P[5], P[9], P[13], P[17]];
-    const perSheet = GRID_U * GRID_V;
-    for (let v = 0; v < GRID_V; v++) {
-      const tv = v / (GRID_V - 1);
-      for (let u = 0; u < GRID_U; u++) {
-        const tu = u / (GRID_U - 1);
-        // top edge: through the four knuckles
-        const seg = Math.min(2, Math.floor(tu * 3));
-        const f = tu * 3 - seg;
-        tmp.a.copy(knuckles[seg]).lerp(knuckles[seg + 1], f);
-        // bottom edge: across the wrist
-        tmp.mid.copy(P[0]).addScaledVector(tmp.b, (tu - 0.5) * 2);
-        tmp.centre.copy(tmp.mid).lerp(tmp.a, tv);
-        // pillow: thickest in the middle, meeting at the rim
-        const puff = Math.sqrt(Math.max(0, Math.sin(Math.PI * tu) * Math.sin(Math.PI * Math.min(1, tv * 1.15 + 0.05))));
-        const h = PALM_HALF_THICKNESS * HAND_SCALE * (0.25 + 0.75 * puff);
-        const i = v * GRID_U + u;
-        posAttr.setXYZ(i, tmp.centre.x + tmp.normal.x * h, tmp.centre.y + tmp.normal.y * h, tmp.centre.z + tmp.normal.z * h);
-        posAttr.setXYZ(perSheet + i, tmp.centre.x - tmp.normal.x * h, tmp.centre.y - tmp.normal.y * h, tmp.centre.z - tmp.normal.z * h);
+    const playerHand = pose.label === 'Left' ? 'Right' : 'Left'; // see the first-person note
+    tmp.dorsal.copy(tmp.normal).multiplyScalar(playerHand === 'Right' ? -1 : 1);
+
+    // --- Fingers ---
+    const S = tmp.samples;
+    const SR = tmp.sampleR;
+    FINGERS.forEach((f, fi) => {
+      const ctrl = tmp.ctrl;
+      ctrl[0].copy(P[f.joints[0]]).lerp(P[f.baseTowards], f.baseBlend);
+      // fingers start thin inside the hand and swell to full thickness at the knuckle, so they
+      // grow out of the back of the hand without an edge (the thumb forms the fleshy base)
+      tmp.ctrlR[0] = f.radii[0] * (fi === 0 ? 1.02 : 0.45);
+      for (let j = 0; j < 4; j++) {
+        ctrl[j + 1].copy(P[f.joints[j]]);
+        tmp.ctrlR[j + 1] = f.radii[j];
       }
+      // end the tube one radius before the tracked fingertip, so the rounded cap ends on it
+      const tipR = f.radii[3];
+      tmp.c.subVectors(ctrl[4], ctrl[3]);
+      const segLen = tmp.c.length();
+      if (segLen > 1e-6) ctrl[4].addScaledVector(tmp.c, -Math.min(m(tipR), segLen * 0.5) / segLen);
+      // spline through base + joints
+      const pts5 = [ctrl[0], ctrl[1], ctrl[2], ctrl[3], ctrl[4]];
+      const r5 = [m(tmp.ctrlR[0]), m(tmp.ctrlR[1]), m(tmp.ctrlR[2]), m(tmp.ctrlR[3]), m(tmp.ctrlR[4])];
+      sampleSpline(pts5, r5, SAMPLES_PER_SEGMENT, S, SR);
+      parts.fingers[fi].update(S, SR, (i, out) => {
+        const along = i / (FINGER_SAMPLES - 1);
+        // warmer at the fingertip and over the finger joints
+        const atJoint = i > SAMPLES_PER_SEGMENT && i % SAMPLES_PER_SEGMENT === 0 ? 0.3 : 0;
+        out.copy(SKIN).lerp(SKIN_WARM, Math.min(1, Math.max(0, (along - 0.78) * 4) + atJoint));
+      });
+
+      // --- Nail on the back of the fingertip ---
+      const t = parts.fingers[fi].endTangent; // direction of the fingertip
+      const tipCentre = S[FINGER_SAMPLES - 1];
+      const r = SR[FINGER_SAMPLES - 1];
+      tmp.zAxis.copy(tmp.dorsal).addScaledVector(t, -tmp.dorsal.dot(t)).normalize(); // nail normal
+      tmp.y.copy(t);
+      tmp.x.crossVectors(tmp.y, tmp.zAxis);
+      tmp.mat.makeBasis(tmp.x, tmp.y, tmp.zAxis);
+      tmp.mat.scale(tmp.b.set(r * 0.72, r * (fi === 0 ? 1.15 : 1.05), r * 0.22));
+      tmp.a.copy(tipCentre).addScaledVector(tmp.zAxis, r * 0.84).addScaledVector(t, -r * 0.15);
+      tmp.mat.setPosition(tmp.a);
+      nails.setMatrixAt(fi, tmp.mat);
+    });
+    nails.instanceMatrix.needsUpdate = true;
+
+    // --- Back of the hand / palm: rounded forms from the wrist to each knuckle ---
+    tmp.b.subVectors(P[17], P[5]).multiplyScalar(0.35); // half the wrist width
+    tmp.c.subVectors(P[0], P[9]).normalize(); // towards the arm
+    METACARPALS.forEach((mc, i) => {
+      // start a little inside the wrist so the hand and wrist join without a seam
+      tmp.a.copy(P[0]).addScaledVector(tmp.b, mc.wristSpread * 1.6).addScaledVector(tmp.c, m(0.016));
+      const knuckle = P[mc.knuckle];
+      // ...and continue a short way into the finger, thinning to the finger's own thickness,
+      // so the end disappears inside the finger instead of leaving an edge at the knuckle
+      const fingerR = FINGERS[i + 1].radii[0];
+      tmp.y.subVectors(P[mc.knuckle + 1], knuckle).multiplyScalar(0.3).add(knuckle);
+      const split = 0.78; // share of the samples on the palm part
+      for (let j = 0; j < PALM_SAMPLES; j++) {
+        const t = j / (PALM_SAMPLES - 1);
+        if (t <= split) {
+          const u = t / split;
+          S[j].copy(tmp.a).lerp(knuckle, u);
+          // slightly fuller in the middle, thinner where it disappears into the wrist
+          const intoWrist = MathUtils.smoothstep(u, 0, 0.22);
+          SR[j] = m(MathUtils.lerp(mc.radii[0], mc.radii[1], u) * (1 + 0.08 * Math.sin(Math.PI * u)) * (0.6 + 0.4 * intoWrist));
+        } else {
+          const u = (t - split) / (1 - split);
+          S[j].copy(knuckle).lerp(tmp.y, u);
+          SR[j] = m(MathUtils.lerp(mc.radii[1], fingerR * 0.9, u));
+        }
+      }
+      parts.palm[i].update(S, SR, (_j, out) => out.copy(SKIN_PALM_EDGE).lerp(SKIN, 0.6), false, tmp.normal, 0.5);
+    });
+
+    // --- Start of the wrist (from just inside the hand) ---
+    for (let i = 0; i <= SAMPLES_PER_SEGMENT; i++) {
+      const t = i / SAMPLES_PER_SEGMENT;
+      S[i].copy(P[0]).addScaledVector(tmp.c, -m(0.012) + t * m(0.09));
+      SR[i] = m(MathUtils.lerp(0.021, 0.024, t));
     }
-    posAttr.needsUpdate = true;
-    geometries.palm.computeVertexNormals();
-    geometries.palm.computeBoundingSphere();
+    parts.wrist.update(S, SR, (_i, out) => out.copy(SKIN), false, tmp.normal, 0.6);
 
     // --- Place the hand so its pinch point (or palm) sits exactly on the tracked point ---
     if (anchor === 'pinch') tmp.mid.addVectors(P[4], P[8]).multiplyScalar(0.5);
@@ -291,9 +514,14 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
 
   return (
     <group ref={groupRef} visible={false} dispose={null}>
-      <instancedMesh ref={bonesRef} args={[geometries.bone, skin, BONES.length]} frustumCulled={false} castShadow />
-      <instancedMesh ref={jointsRef} args={[geometries.joint, skin, JOINTS.length]} frustumCulled={false} castShadow />
-      <mesh geometry={geometries.palm} material={palmSkin} frustumCulled={false} castShadow />
+      {parts.fingers.map((f, i) => (
+        <mesh key={i} geometry={f.geometry} material={skin} frustumCulled={false} castShadow />
+      ))}
+      {parts.palm.map((t, i) => (
+        <mesh key={`p${i}`} geometry={t.geometry} material={skin} frustumCulled={false} castShadow />
+      ))}
+      <mesh geometry={parts.wrist.geometry} material={skin} frustumCulled={false} castShadow />
+      <instancedMesh ref={nailsRef} args={[parts.nail, nailMaterial, FINGERS.length]} frustumCulled={false} />
     </group>
   );
 };

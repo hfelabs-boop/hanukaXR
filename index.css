@@ -20,27 +20,3 @@ body {
   height: 100vh;
   height: 100dvh; /* excludes mobile browser toolbars where supported */
 }
-
-/* Rotate-your-phone hint: only on phones (narrow touch screens) held upright */
-.rotate-prompt {
-  display: none;
-}
-@media (orientation: portrait) and (max-width: 640px) and (pointer: coarse) {
-  .rotate-prompt {
-    display: flex;
-  }
-}
-
-@keyframes rotate-phone {
-  0%, 20% { transform: rotate(0deg); }
-  60%, 100% { transform: rotate(-90deg); }
-}
-.rotate-phone-icon {
-  animation: rotate-phone 2.2s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rotate-phone-icon {
-    animation: none;
-    transform: rotate(-90deg);
-  }
-}

@@ -12,6 +12,11 @@ import { MenorahTheme, DEFAULT_THEME, candleStyleFor } from './themes';
 
 const badgePosition = keepOnScreen(56);
 
+// The Shamash is held near its bottom: the pinch point is this far above the candle's base
+// (the candle is 0.8 tall, its flame burns about 1.0 above the base).
+const HELD_BASE = -0.12; // base of the held candle relative to the pinch point
+const FLAME_OFFSET = HELD_BASE + 1.0; // flame tip relative to the pinch point
+
 interface GameLogicProps {
     onWin?: () => void;
     targetCandleCount?: number;
@@ -91,7 +96,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
     // The held flame's light follows the candle and fades with it
     const light = cursorLightRef.current;
     if (light && cursorRef.current) {
-        light.position.copy(cursorRef.current.position).y += 0.6;
+        light.position.copy(cursorRef.current.position).y += FLAME_OFFSET;
         light.intensity = shamashAttached || !cursorRef.current.visible ? 0 : 0.5 * currentOpacity.current;
     }
 
@@ -167,7 +172,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
             const cursorPosition = cursorRef.current.position;
             
             // Get precise position of the Flame tip
-            const flameTipPos = tempVec.copy(upVector).multiplyScalar(0.6).applyQuaternion(cursorRef.current.quaternion).add(cursorPosition);
+            const flameTipPos = tempVec.copy(upVector).multiplyScalar(FLAME_OFFSET).applyQuaternion(cursorRef.current.quaternion).add(cursorPosition);
 
             // A. Check collisions with regular candles (using Flame Tip)
             if (litCandleIds.length < targetCandleCount) {
@@ -214,8 +219,8 @@ export const GameLogic: React.FC<GameLogicProps> = ({
             // The BASE of the held Shamash must be put where the base of the Shamash holder is
             // (the holder's opening is at world height shamashHitY).
             else {
-                // Base of the held candle: it hangs 0.4 below the cursor, rotated with the hand
-                const shamashBasePos = tempVec.set(0, -0.4, 0).applyQuaternion(cursorRef.current.quaternion).add(cursorPosition);
+                // Base of the held candle (just below the fingers), rotated with the hand
+                const shamashBasePos = tempVec.set(0, HELD_BASE, 0).applyQuaternion(cursorRef.current.quaternion).add(cursorPosition);
                 const shamashData = CANDLE_DATA.find(c => c.isShamash)!;
                 
                 // Calculate Euclidean distance in X/Y plane for Circular detection
@@ -327,7 +332,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
       {/* User Cursor */}
       <group ref={cursorRef} visible={false}>
            {/* The candle in the player's hand IS the Shamash */}
-           <CandleGeometry position={[0, -0.4, 0]} lit={true} style={heldCandleStyle} />
+           <CandleGeometry position={[0, HELD_BASE, 0]} lit={true} style={heldCandleStyle} />
       </group>
       {/* Glow of the held flame. Kept OUTSIDE the cursor group and never hidden (only dimmed to
           0): removing a light changes the scene's light count, which makes three.js recompile

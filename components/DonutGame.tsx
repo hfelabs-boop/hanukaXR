@@ -1,7 +1,8 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Billboard } from '@react-three/drei';
-import { AudioContext as ThreeAudioContext, Group, MathUtils, Mesh, Vector3 } from 'three';
+import { Billboard, Html } from '@react-three/drei';
+import { AudioContext as ThreeAudioContext, Color, Group, MathUtils, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { keepOnScreen } from './screen';
 import { donutStore } from './DonutTracker';
 import { Confetti } from './Confetti';
 import { playAreaFor } from './layout';
@@ -15,7 +16,14 @@ import { Bite, Crumbs, MAX_BITES, PLATE_TOP, Plate, Sufganiyah } from './Sufgani
 // -> closed) takes a bite where the ring points; the cut shows the crumb and the jam core.
 // =========================================================================================
 
-const BITE_RADIUS = 0.5; // doughnut-local units (its radius is 1)
+// Bite size follows how wide the mouth was opened: a small nibble ... a huge bite
+// (doughnut-local units; the doughnut's radius is 1)
+const BITE_RADIUS_MIN = 0.26;
+const BITE_RADIUS_MAX = 0.68;
+const OPEN_FOR_MAX_BITE = 0.75; // mouth-open ratio that gives the biggest bite
+const biteRadiusFor = (open: number) =>
+  MathUtils.lerp(BITE_RADIUS_MIN, BITE_RADIUS_MAX, MathUtils.clamp((open - 0.3) / (OPEN_FOR_MAX_BITE - 0.3), 0, 1));
+const RING_RADIUS = 0.3; // torus radius in world units at scale 1
 const FINISHED_FRACTION = 0.85;
 
 // Mouth-open ratio (lip gap / mouth width) thresholds: open wide, then close to bite
@@ -141,13 +149,32 @@ const playCrunch = () => {
   }
 };
 
+type CoachStep = 'aim' | 'bite' | 'done';
+
+const COACH_TEXT: Record<'he' | 'en', Record<'aim' | 'bite', { title: string; body: string }>> = {
+  he: {
+    aim: { title: 'זו הטבעת של הפה שלכם', body: 'הזיזו את הראש כדי להביא אותה על הסופגנייה' },
+    bite: { title: 'מעולה! עכשיו נגסו', body: 'פתחו את הפה וסגרו. פה פתוח יותר = ביס גדול יותר' },
+  },
+  en: {
+    aim: { title: 'This ring is your mouth', body: 'Move your head to bring it onto the sufganiyah' },
+    bite: { title: 'Great! Now take a bite', body: 'Open your mouth and close it. Wider open = bigger bite' },
+  },
+};
+
+const coachPosition = keepOnScreen(110);
+
+const RING_IDLE = new Color(2.4, 0.5, 0.7); // pink: not over the sufganiyah
+const RING_ON_TARGET = new Color(0.5, 2.4, 0.9); // green: a bite would land
+
 interface DonutGameProps {
+  lang?: 'he' | 'en';
   onWin?: () => void;
   /** Called with the percentage of the sufganiyah eaten so far (0-100) */
   onProgress?: (percent: number) => void;
 }
 
-export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
+export const DonutGame: React.FC<DonutGameProps> = ({ lang = 'he', onWin, onProgress }) => {
   const size = useThree((state) => state.size);
   const donutRef = useRef<Group>(null);
   const aimRef = useRef<Group>(null);
@@ -156,6 +183,12 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   const [crumbBursts, setCrumbBursts] = useState<{ id: number; origin: Vector3 }[]>([]);
   const biteListRef = useRef<Bite[]>([]);
   const armed = useRef(false); // mouth has been opened wide
+  const peakOpen = useRef(0); // widest the mouth opened before this bite
+  const ringMaterialRef = useRef<MeshBasicMaterial>(null);
+  const dotMaterialRef = useRef<MeshBasicMaterial>(null);
+  // First-time guide: point at the ring until it is on the sufganiyah, then explain biting
+  const [coach, setCoach] = useState<CoachStep>('aim');
+  const coachRef = useRef<CoachStep>('aim');
   const lastBiteTime = useRef(0);
   const wobble = useRef(0);
   const doneRef = useRef(false);
@@ -177,6 +210,8 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
   useEffect(() => {
     document.body.dataset.bites = String(biteList.length);
     document.body.dataset.eaten = String(percent);
+    const last = biteList[biteList.length - 1];
+    document.body.dataset.lastBiteRadius = last ? last[3].toFixed(3) : '';
     onProgress?.(percent);
   }, [biteList, percent, onProgress]);
 
@@ -203,6 +238,7 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
     aim.visible = mouth.present;
     if (!mouth.present) {
       armed.current = false;
+      peakOpen.current = 0;
       return;
     }
     const area = playAreaFor(size.width, size.height);
@@ -220,38 +256,61 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
     v.toCamera.copy(camera.position).sub(v.center).normalize();
     v.aim.copy(v.center).addScaledVector(v.toCamera, AIM_DISTANCE).addScaledVector(v.right, v.ax).addScaledVector(v.up, v.ay);
     aim.position.copy(v.aim);
-    if (ringRef.current) {
-      const open = Math.min(1, mouth.open / 0.6);
-      ringRef.current.scale.set(1, 0.3 + open * 0.9, 1); // opens and closes with the mouth
+
+    // Where would a bite land? (ray from the camera through the ring, doughnut-local space)
+    donut.updateWorldMatrix(true, false);
+    donut.worldToLocal(v.origin.copy(camera.position));
+    donut.worldToLocal(v.dir.copy(v.aim)).sub(v.origin).normalize();
+    const bites = biteListRef.current;
+    let hit = false;
+    for (let t = 0; t < 16; t += 0.04) {
+      v.p.copy(v.origin).addScaledVector(v.dir, t);
+      if (insideDonut(v.p.x, v.p.y, v.p.z) && !insideAnyBite(v.p.x, v.p.y, v.p.z, bites)) {
+        hit = true;
+        break;
+      }
     }
 
-    // --- Bite = mouth opened wide, then closed; taken where the ring is aiming
+    // --- Mouth: track how wide it opens; a bite happens when it closes again
     if (mouth.open > MOUTH_OPEN) {
       armed.current = true;
-    } else if (armed.current && mouth.open < MOUTH_CLOSED && now - lastBiteTime.current > 0.3) {
-      armed.current = false;
-      lastBiteTime.current = now;
+      peakOpen.current = Math.max(peakOpen.current, mouth.open);
+    }
 
-      // Ray from the camera through the ring, in doughnut-local space; the bite lands on
-      // the first piece of doughnut the ray meets that has not been eaten yet
-      donut.updateWorldMatrix(true, false);
-      donut.worldToLocal(v.origin.copy(camera.position));
-      donut.worldToLocal(v.dir.copy(v.aim)).sub(v.origin).normalize();
-      const bites = biteListRef.current;
-      for (let t = 0; t < 16; t += 0.04) {
-        v.p.copy(v.origin).addScaledVector(v.dir, t);
-        if (insideDonut(v.p.x, v.p.y, v.p.z) && !insideAnyBite(v.p.x, v.p.y, v.p.z, bites)) {
-          // Centre the bite a little deeper than the surface point, like real teeth
-          v.p.addScaledVector(v.dir, BITE_RADIUS * 0.35);
-          const bite: Bite = [v.p.x, v.p.y, v.p.z, BITE_RADIUS];
-          const id = bites.length;
-          biteListRef.current = [...bites, bite];
-          wobble.current = 1;
-          playCrunch();
-          setBiteList(biteListRef.current);
-          setCrumbBursts((list) => [...list.slice(-12), { id, origin: donut.localToWorld(v.p.clone()) }]);
-          break;
-        }
+    // Ring = preview of the bite: its size follows the mouth, green when over the sufganiyah
+    const previewRadius = biteRadiusFor(armed.current ? Math.max(peakOpen.current, mouth.open) : mouth.open);
+    const pulse = coachRef.current === 'aim' ? 1 + 0.18 * Math.sin(now * 6) : 1;
+    if (ringRef.current) ringRef.current.scale.setScalar(((previewRadius * DONUT_SCALE) / RING_RADIUS) * pulse);
+    const color = hit ? RING_ON_TARGET : RING_IDLE;
+    ringMaterialRef.current?.color.copy(color);
+    dotMaterialRef.current?.color.copy(color);
+
+    // First-time guide
+    if (coachRef.current === 'aim' && hit) {
+      coachRef.current = 'bite';
+      setCoach('bite');
+    }
+
+    if (armed.current && mouth.open < MOUTH_CLOSED && now - lastBiteTime.current > 0.3) {
+      armed.current = false;
+      const radius = biteRadiusFor(peakOpen.current);
+      peakOpen.current = 0;
+      lastBiteTime.current = now;
+      if (!hit) return; // bit the air
+
+      // The bite lands on the first piece of doughnut the ray meets that has not been eaten
+      // yet, centred a little deeper than the surface point, like real teeth
+      v.p.addScaledVector(v.dir, radius * 0.35);
+      const bite: Bite = [v.p.x, v.p.y, v.p.z, radius];
+      const id = bites.length;
+      biteListRef.current = [...bites, bite];
+      wobble.current = 0.5 + radius;
+      playCrunch();
+      setBiteList(biteListRef.current);
+      setCrumbBursts((list) => [...list.slice(-12), { id, origin: donut.localToWorld(v.p.clone()) }]);
+      if (coachRef.current !== 'done') {
+        coachRef.current = 'done';
+        setCoach('done');
       }
     }
   });
@@ -273,14 +332,32 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
       <group ref={aimRef} visible={false}>
         <Billboard>
           <mesh ref={ringRef} renderOrder={10}>
-            <torusGeometry args={[0.3, 0.028, 10, 40]} />
-            <meshBasicMaterial color={[2.4, 0.5, 0.7]} toneMapped={false} transparent opacity={0.9} depthTest={false} />
+            <torusGeometry args={[RING_RADIUS, 0.022, 10, 48]} />
+            <meshBasicMaterial ref={ringMaterialRef} color={RING_IDLE} toneMapped={false} transparent opacity={0.9} depthTest={false} />
           </mesh>
           <mesh renderOrder={10}>
             <circleGeometry args={[0.035, 16]} />
-            <meshBasicMaterial color={[2.4, 0.5, 0.7]} toneMapped={false} depthTest={false} />
+            <meshBasicMaterial ref={dotMaterialRef} color={RING_IDLE} toneMapped={false} depthTest={false} />
           </mesh>
         </Billboard>
+
+        {/* First-time guide, attached above the ring (below it would collide with the
+            camera preview in the bottom corner) */}
+        {coach !== 'done' && !finished && (
+          <Html position={[0, 0.95, 0]} center calculatePosition={coachPosition} zIndexRange={[60, 0]} style={{ pointerEvents: 'none' }}>
+            <div
+              data-coach="donut"
+              data-step={coach}
+              dir={lang === 'he' ? 'rtl' : 'ltr'}
+              className={`w-60 md:w-72 rounded-2xl border-2 px-3 py-2 text-center shadow-2xl ${coach === 'bite' ? 'border-green-400 bg-green-950/90' : 'border-pink-400 bg-slate-900/90'}`}
+            >
+              <p className={`font-bold text-sm md:text-base ${coach === 'bite' ? 'text-green-200' : 'text-pink-200'}`}>
+                {COACH_TEXT[lang][coach].title}{coach === 'aim' ? ' ⬇' : ''}
+              </p>
+              <p className="text-white text-xs md:text-sm leading-snug">{COACH_TEXT[lang][coach].body}</p>
+            </div>
+          </Html>
+        )}
       </group>
 
       {finished && <Confetti />}

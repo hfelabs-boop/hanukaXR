@@ -1,6 +1,8 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Vector3, Quaternion, Group, MathUtils, PointLight, Object3D, Camera } from 'three';
+import { Vector3, Quaternion, Group, MathUtils, PointLight } from 'three';
+import { keepOnScreen, useCompactScreen } from './screen';
+import { setDwellCountdown } from './dwellStore';
 import { Html } from '@react-three/drei';
 import { debugPositions, getSmoothedPinch, handStore } from './tracking';
 import { CandleGeometry, CANDLE_DATA, Menorah } from './Menorah';
@@ -8,16 +10,7 @@ import { Confetti } from './Confetti';
 import { SHAMASH_ID } from './layout';
 import { MenorahTheme, DEFAULT_THEME, candleStyleFor } from './themes';
 
-const projected = new Vector3();
-
-/** Screen position of the feedback badge, kept fully inside the viewport. */
-const keepOnScreen = (object: Object3D, camera: Camera, size: { width: number; height: number }): [number, number] => {
-    object.getWorldPosition(projected).project(camera);
-    const margin = 56; // half the badge size (w-24) plus a little air
-    const x = MathUtils.clamp((projected.x * 0.5 + 0.5) * size.width, margin, size.width - margin);
-    const y = MathUtils.clamp((-projected.y * 0.5 + 0.5) * size.height, margin, size.height - margin);
-    return [x, y];
-};
+const badgePosition = keepOnScreen(56);
 
 interface GameLogicProps {
     onWin?: () => void;
@@ -52,6 +45,8 @@ export const GameLogic: React.FC<GameLogicProps> = ({
 }) => {
   const cursorRef = useRef<Group>(null);
   const cursorLightRef = useRef<PointLight>(null);
+  const compact = useCompactScreen();
+  useEffect(() => () => setDwellCountdown(null), []);
   const currentOpacity = useRef(0);
   
   // Game State
@@ -272,6 +267,7 @@ export const GameLogic: React.FC<GameLogicProps> = ({
         if (dwellKey !== lastDwellKey.current) {
             lastDwellKey.current = dwellKey;
             setDwell(currentStatusText === null ? null : { text: currentStatusText, x: badgeX, y: badgeY });
+            setDwellCountdown(currentStatusText);
         }
     }
   });
@@ -317,8 +313,9 @@ export const GameLogic: React.FC<GameLogicProps> = ({
       )}
 
       {/* Floating 3D Text */}
-      {dwell && !shamashAttached && (
-         <Html position={[dwell.x, dwell.y, 0]} center zIndexRange={[100, 0]} calculatePosition={keepOnScreen} style={{ pointerEvents: 'none', transform: 'translate3d(0,0,0)' }}>
+      {/* On phones the countdown is drawn in the bottom-left corner by the overlay instead */}
+      {dwell && !shamashAttached && !compact && (
+         <Html position={[dwell.x, dwell.y, 0]} center zIndexRange={[100, 0]} calculatePosition={badgePosition} style={{ pointerEvents: 'none', transform: 'translate3d(0,0,0)' }}>
             <div className="flex items-center justify-center w-24 h-24 rounded-full bg-black/75 border-4 border-amber-500 shadow-[0_0_20px_rgba(255,160,0,0.8)]">
                  <span className="text-amber-400 font-bold text-5xl font-mono drop-shadow-[0_2px_2px_rgba(0,0,0,1)]">
                     {dwell.text}

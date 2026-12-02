@@ -48,6 +48,7 @@ interface GameSceneProps {
   theme?: MenorahTheme;
   /** null = nothing chosen yet (the menorah is shown as a backdrop) */
   activity?: Activity | null;
+  lang?: 'he' | 'en';
   onBiteProgress?: (bites: number) => void;
   
   // Calibration
@@ -73,6 +74,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
     faceSensitivityY = 1.0,
     theme = DEFAULT_THEME,
     activity = 'menorah',
+    lang = 'he',
     onBiteProgress,
     showHitAreas,
     hitAreaOpacity,
@@ -172,7 +174,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
           <>
             <DonutTracker debugMode={debugMode} onStatusChange={onHandStatusChange} />
 
-            <DonutGame key={resetKey} onWin={handleWin} onProgress={onBiteProgress} />
+            <DonutGame key={resetKey} lang={lang} onWin={handleWin} onProgress={onBiteProgress} />
             <AudioSystem isWon={localIsWon} />
           </>
         )}

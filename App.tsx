@@ -227,6 +227,7 @@ export default function App() {
           faceSensitivityY={faceSensitivityY}
           theme={menorahTheme}
           activity={activity}
+          lang={lang}
           onBiteProgress={setBites}
           // Calibration Props
           showHitAreas={showHitAreas}

@@ -46,6 +46,15 @@ const SHAMASH_HIT_Y = 2.3; // App default shamashHitY
 const FLAME_TIP = 0.6; // flame tip offset above the held candle (upright)
 const BASE_OFFSET = -0.4; // base of the held candle relative to the pinch point
 
+// Same mapping for any screen size (see cameraDistanceFor / playAreaFor in layout.ts)
+const handToImageFor = (w, h, x, y) => {
+  const aspect = w / h;
+  const unit = 2 * Math.tan((50 / 2) * (Math.PI / 180));
+  const dist = Math.min(Math.max(CAM_DIST, 6.6 / (unit * aspect)), 16);
+  const vh = unit * dist;
+  return { lx: 0.5 - x / (vh * aspect * 1.4), ly: 0.5 - y / (vh * 1.4) };
+};
+
 // World position of the held candle -> normalized image coordinates (inverse of the trackers)
 const handToImage = (x, y) => ({ lx: 0.5 - x / (VP_W * 1.4), ly: 0.5 - y / (VP_H * 1.4) });
 const faceToImage = (x, y) => ({ nx: 0.5 - x / (VP_W * 2.5), ny: 0.5 - y / (VP_H * 5.0) });
@@ -88,7 +97,8 @@ window.FaceMesh = class {
     const pts = f ? Array.from({ length: 468 }, () => ({ x: f.nx, y: f.ny, z: 0 })) : null;
     if (pts) {
       // Mouth: lips (13 / 14) and corners (78 / 308); f.open = mouth wide open
-      const gap = f.open ? 0.02 : 0.002;
+      // f.open: true = wide open, false = closed, or a number = half the lip gap
+      const gap = typeof f.open === 'number' ? f.open : f.open ? 0.02 : 0.002;
       pts[13] = { x: f.nx, y: f.ny - gap, z: 0 };
       pts[14] = { x: f.nx, y: f.ny + gap, z: 0 };
       pts[78] = { x: f.nx - 0.03, y: f.ny, z: 0 };
@@ -185,7 +195,7 @@ async function realMediapipe(browser) {
   };
   await resultsFlow();
   ok('Hands model processed camera frames');
-  check(await page.getByText('We cannot detect you').isVisible(), '"no hand" warning shown (fake camera has no hand)');
+  check(await page.locator('[data-coach="pinch"][data-stage="noHand"]').isVisible(), 'pinch tutorial asks to show a hand (fake camera has no hand)');
   check(await page.evaluate(() => document.getElementById('input_video').srcObject?.active === true), 'webcam stream active');
   await shot(page, '1-real-hands');
 
@@ -248,7 +258,10 @@ async function handGame(browser) {
 
   await page.waitForFunction(() => window.__fake.handSends > 0, null, { timeout: 15000 });
   ok('tracker receives camera frames');
-  check(await page.getByText('We cannot detect you').isVisible(), '"no hand" warning shown before a hand appears');
+  // Pinch tutorial: show a hand -> pinch -> hold -> done
+  const coach = page.locator('[data-coach="pinch"]');
+  check(await page.locator('[data-coach="pinch"][data-stage="noHand"]').isVisible(), 'pinch tutorial: asks to raise a hand');
+  await shot(page, '2-pinch-coach-nohand');
 
   // Turn on hit-area spheres for the screenshots
   await page.keyboard.press('h');
@@ -259,6 +272,15 @@ async function handGame(browser) {
   await page.waitForTimeout(2500);
   check(!(await page.getByText('We cannot detect you').isVisible()), 'warning hidden once hand is detected');
   check(await dwellBadge(page).count() === 0, 'no lighting without a pinch');
+  { const stage = await coach.getAttribute('data-stage'); check(stage === 'open' || stage === 'close', `pinch tutorial: explains the pinch once a hand is seen (${stage})`); }
+  await shot(page, '2-pinch-coach-open');
+  // Pinch away from the candles until the tutorial is satisfied
+  await set(4.5, -0.5, true);
+  await page.locator('[data-coach="pinch"][data-stage="success"]').waitFor({ state: 'visible', timeout: 15000 });
+  ok('pinch tutorial: recognises the pinch');
+  await shot(page, '2-pinch-coach-success');
+  await coach.waitFor({ state: 'detached', timeout: 10000 });
+  ok('pinch tutorial closes after success');
 
   const programs = () => page.evaluate(() => window.__hxrRenderer.info.programs.length);
   const programNames = () => page.evaluate(() => window.__hxrRenderer.info.programs.map((p) => p.cacheKey));
@@ -426,6 +448,17 @@ async function devices(browser) {
     await page.waitForTimeout(1500);
     await shot(page, '5-phone-landscape-game');
     check(await noOverflow(page), 'phone landscape: game fits the screen');
+    // Countdown goes to the bottom-left corner on phones (not over the candle)
+    await page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImageFor(844, 390, CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP), pinch: true });
+    const corner = await page.waitForFunction(() => {
+      const el = document.querySelector('[data-countdown="corner"]');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const inScene = !!document.querySelector('.w-24.border-amber-500');
+      return { left: r.left, bottom: innerHeight - r.bottom, inScene };
+    }, null, { polling: 'raf', timeout: 30000 }).then((h) => h.jsonValue());
+    check(corner.left < 60 && corner.bottom < 160 && !corner.inScene, `phone: countdown shown bottom-left, not over the candle (${JSON.stringify(corner)})`);
+    await shot(page, '5-phone-landscape-countdown');
     check(errors.length === 0, `phone: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
     await context.close();
   }
@@ -477,27 +510,44 @@ async function donutGame(browser) {
 
   const setFace = (nx, ny, open) => page.evaluate((f) => { window.__fake.face = f; }, { nx, ny, open });
   const bitesNow = () => page.evaluate(() => Number(document.body.dataset.bites));
-  const chew = async (nx, ny) => {
+  const chew = async (nx, ny, open = true) => {
     await setFace(nx, ny, false);
     await page.waitForTimeout(1000); // let the aim ring travel (slow software rendering in CI)
-    await setFace(nx, ny, true);
+    await setFace(nx, ny, open);
     await page.waitForTimeout(600);
     await setFace(nx, ny, false);
     await page.waitForTimeout(500);
   };
 
-  // A closed mouth does nothing
+  // First-time guide: points at the ring while it is off the sufganiyah...
+  await setFace(0.25, 0.5, false);
+  await page.locator('[data-coach="donut"][data-step="aim"]').waitFor({ state: 'visible', timeout: 15000 });
+  ok('sufganiyah guide: shows the ring and asks to move it onto the sufganiyah');
+  await shot(page, '6-donut-coach-aim');
+  // ...then explains biting once the ring is on it
   await setFace(0.5, 0.5, false);
-  await page.waitForTimeout(1500);
+  await page.locator('[data-coach="donut"][data-step="bite"]').waitFor({ state: 'visible', timeout: 15000 });
+  ok('sufganiyah guide: explains biting once the ring is on the sufganiyah');
+  await shot(page, '6-donut-coach-bite');
+
+  // A closed mouth does nothing
+  await page.waitForTimeout(1000);
   check(await bitesNow() === 0, 'no bite while the mouth stays closed');
 
   // Aiming past the sufganiyah (head far to the side) and chewing: nothing to bite there
   await chew(0.25, 0.5);
   check(await bitesNow() === 0, 'no bite when aiming away from the sufganiyah');
 
-  // Aim at the middle: one bite
-  await chew(0.5, 0.5);
+  // Aim at the middle with a small opening: a small bite
+  await chew(0.5, 0.5, 0.011);
   { const b = await bitesNow(); check(b === 1, `bite taken where the head is aiming (bites: ${b})`); }
+  await page.locator('[data-coach="donut"]').waitFor({ state: 'detached', timeout: 5000 });
+  ok('sufganiyah guide disappears after the first bite');
+  const smallBite = await page.evaluate(() => Number(document.body.dataset.lastBiteRadius));
+  // A wide-open mouth: a big bite
+  await chew(0.45, 0.5, 0.024);
+  const bigBite = await page.evaluate(() => Number(document.body.dataset.lastBiteRadius));
+  check(bigBite > smallBite * 1.5, `wider mouth = bigger bite (small ${smallBite}, big ${bigBite})`);
 
   // Move the head around and keep chewing until it is all gone
   const aims = [[0.45, 0.5], [0.55, 0.5], [0.5, 0.46], [0.5, 0.54], [0.44, 0.46], [0.56, 0.46], [0.44, 0.54], [0.56, 0.54], [0.5, 0.5], [0.47, 0.5], [0.53, 0.5]];

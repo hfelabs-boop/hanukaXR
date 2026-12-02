@@ -4,6 +4,9 @@ import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, PaletteIcon, Ques
 import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
+import { PinchCoach } from './PinchCoach';
+import { useDwellCountdown } from './dwellStore';
+import { useCompactScreen } from './screen';
 
 interface UIOverlayProps {
   step: GameStep;
@@ -181,7 +184,7 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     donutSteps: [
       "1. הסופגנייה מחכה לכם – לא צריך להחזיק אותה.",
       "2. הזיזו את הראש כדי לכוון את הטבעת לאזור בסופגנייה.",
-      "3. פתחו פה גדול – וסגרו כדי לנגוס שם. אפשר לסובב אותה עם העכבר או האצבע. נוגסים עד שהיא נגמרת!",
+      "3. פתחו את הפה וסגרו כדי לנגוס שם – פה פתוח יותר = ביס גדול יותר. אפשר לסובב אותה עם העכבר או האצבע.",
     ],
     donutWin: "מדהים! חסכתם 2000 קלוריות",
     donutLost: "אנחנו לא מזהים את הפנים שלכם",
@@ -260,7 +263,7 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     donutSteps: [
       "1. The sufganiyah is waiting for you - no need to hold it.",
       "2. Move your head to aim the ring at a part of the sufganiyah.",
-      "3. Open wide - and close to bite there. Turn it with the mouse or a finger. Keep biting until it is gone!",
+      "3. Open and close your mouth to bite there - wider open = bigger bite. Turn it with the mouse or a finger.",
     ],
     donutWin: "Amazing! You saved 2000 calories",
     donutLost: "We cannot see your face",
@@ -372,6 +375,15 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   // --- "How does it work?" dialog ---
   const [isHowOpen, setIsHowOpen] = useState(false);
   const closeHow = useCallback(() => setIsHowOpen(false), []);
+
+  // --- Pinch tutorial (menorah, hand mode): until the player has pinched once this session ---
+  const [pinchCoachDone, setPinchCoachDone] = useState(false);
+  const finishPinchCoach = useCallback(() => setPinchCoachDone(true), []);
+  const showPinchCoach = step === GameStep.PLAYING && !isDonut && trackingMode === 'hand' && !isWon && !pinchCoachDone;
+
+  // --- Countdown on phones: bottom-left corner instead of next to the target ---
+  const compact = useCompactScreen();
+  const countdown = useDwellCountdown();
 
   // --- Quick menorah-style popover (in-game) ---
   const [isStyleOpen, setIsStyleOpen] = useState(false);
@@ -642,7 +654,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
       {step === GameStep.PLAYING && (
         <>
             {/* Hand Lost Warning - Landscape optimized */}
-            {!isHandDetected && !isWon && (
+            {!isHandDetected && !isWon && !showPinchCoach && (
                 <div className={`
                     fixed z-50 pointer-events-none
                     /* Default (Mobile Portrait) */
@@ -684,11 +696,21 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
             {/* Bottom Left (Desktop) / Top Left (Mobile): Game Timer */}
             {/* Added landscape optimization to ensure it doesn't float too high */}
-            {showTimer && (
-                <div className={`absolute bottom-28 md:bottom-4 landscape:bottom-4 left-4 pointer-events-auto z-40`}>
-                    <TimerDisplay startTime={gameStartTime} isWon={isWon} />
-                </div>
-            )}
+            {/* Bottom-left corner: lighting countdown (phones) above the game timer */}
+            <div className="absolute bottom-28 md:bottom-4 landscape:bottom-4 left-4 z-40 flex flex-col items-start gap-2 pointer-events-none">
+                {compact && countdown && !isDonut && (
+                    <div data-countdown="corner" className="flex items-center justify-center w-16 h-16 rounded-full bg-black/80 border-4 border-amber-500 shadow-[0_0_16px_rgba(255,160,0,0.7)]">
+                        <span className="text-amber-400 font-bold text-2xl font-mono">{countdown}</span>
+                    </div>
+                )}
+                {showTimer && (
+                    <div className="pointer-events-auto">
+                        <TimerDisplay startTime={gameStartTime} isWon={isWon} />
+                    </div>
+                )}
+            </div>
+
+            {showPinchCoach && <PinchCoach lang={lang} onDone={finishPinchCoach} />}
 
             {/* Camera Feed - Draggable & Resizable.
                 Always mounted (only visually hidden when minimized): the trackers stream into

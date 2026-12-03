@@ -272,6 +272,16 @@ async function handGame(browser) {
   await dialog.getByRole('tab', { name: /לילדים/ }).click();
   check(await dialog.getByText('המצלמה היא העיניים של המחשב').isVisible(), 'how-it-works: kids explanation (Hebrew)');
   await shot(page, '2-how-it-works-kids-he');
+  // The same dialog also explains the sufganiyah game (engineers and kids)
+  check(await dialog.locator('[data-topic="menorah"][aria-selected="true"]').count() === 1, 'how-it-works: opens on the menorah during the menorah game');
+  await dialog.locator('[data-topic="donut"]').click();
+  check(await dialog.getByText('פותחים וסוגרים – אום!').isVisible(), 'how-it-works: sufganiyah explanation for kids (Hebrew)');
+  await shot(page, '2-how-it-works-donut-kids-he');
+  await dialog.getByRole('tab', { name: /למהנדסים/ }).click();
+  check(await dialog.getByText('זיהוי נשיכה (היסטרזיס)').isVisible(), 'how-it-works: sufganiyah explanation for engineers (Hebrew)');
+  await shot(page, '2-how-it-works-donut-engineers-he');
+  await dialog.locator('[data-topic="menorah"]').click();
+  await dialog.getByRole('tab', { name: /לילדים/ }).click();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   ok('how-it-works: Escape closes the dialog');
@@ -735,6 +745,13 @@ async function donutGame(browser) {
 
   await page.waitForFunction(() => window.__hxrMusic?.playing, null, { timeout: 10000 });
   ok('victory music plays when the sufganiyah is finished');
+
+  await page.getByRole('button', { name: /How does it work/ }).click();
+  check(await page.getByRole('dialog').locator('[data-topic="donut"][aria-selected="true"]').count() === 1, 'how-it-works: opens on the sufganiyah during the sufganiyah game');
+  check(await page.getByRole('dialog').getByText('Face detection (Face Mesh)').isVisible(), 'how-it-works: sufganiyah explanation (English, engineers)');
+  await shot(page, '6-how-it-works-donut-en');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
 
   // Menu (from the finish screen) -> back to the first screen, music stops -> switch to the menorah
   await page.locator('[data-win-actions] [data-action="menu"]').click();

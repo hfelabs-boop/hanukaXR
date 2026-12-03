@@ -1181,7 +1181,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             </div>
         </>
       )}
-      {isHowOpen && <HowItWorks lang={lang} onClose={closeHow} />}
+      {isHowOpen && <HowItWorks lang={lang} onClose={closeHow} initialTopic={isDonut ? 'donut' : 'menorah'} />}
     </div>
   );
 };

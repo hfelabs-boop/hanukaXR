@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, GameStep } from '../types';
-import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, PaletteIcon, QuestionIcon, ResetIcon, SettingsIcon } from './Icons';
+import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, MusicOffIcon, MusicOnIcon, PaletteIcon, QuestionIcon, ResetIcon, SettingsIcon } from './Icons';
 import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
@@ -38,6 +38,9 @@ interface UIOverlayProps {
   setActivity: (activity: Activity | null) => void;
   onMenu: () => void;
   showHand: boolean;
+  /** Win music on/off */
+  musicOn: boolean;
+  setMusicOn: (v: boolean) => void;
   /** Tonight's real Hanukkah candle (1-8), or null outside Hanukkah */
   tonightCandle?: number | null;
   setShowHand: (v: boolean) => void;
@@ -101,6 +104,11 @@ interface TranslationStrings {
   menorahStyle: string;
   whichCandle: string;
   showHandLabel: string;
+  musicLabel: string;
+  musicHint: string;
+  muteMusic: string;
+  unmuteMusic: string;
+  playAgain: string;
   tonight: string;
   coachAimTitle: string;
   coachAimBody: string;
@@ -185,6 +193,11 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     menorahStyle: "סגנון חנוכייה",
     whichCandle: "איזה נר של חנוכה מדליקים?",
     showHandLabel: "הצגת יד תלת־ממדית",
+    musicLabel: "מוזיקה בניצחון",
+    musicHint: "מתנגנת כשמסיימים משחק",
+    muteMusic: "השתקת מוזיקה",
+    unmuteMusic: "הפעלת מוזיקה",
+    playAgain: "שחקו שוב",
     tonight: "הערב",
     coachAimTitle: "הטבעת הוורודה היא הפה שלכם",
     coachAimBody: "הזיזו את הראש כדי להביא אותה על הסופגנייה – היא תהפוך לירוקה",
@@ -271,6 +284,11 @@ const TRANSLATIONS: Record<'he' | 'en', TranslationStrings> = {
     menorahStyle: "Menorah Style",
     whichCandle: "Which Hanukkah candle are you lighting?",
     showHandLabel: "Show 3D hand",
+    musicLabel: "Victory music",
+    musicHint: "Plays when you finish a game",
+    muteMusic: "Mute music",
+    unmuteMusic: "Play music",
+    playAgain: "Play again",
     tonight: "Tonight",
     coachAimTitle: "The pink ring is your mouth",
     coachAimBody: "Move your head to bring it onto the sufganiyah - it turns green",
@@ -372,6 +390,8 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     onMenu,
     showHand,
     setShowHand,
+    musicOn,
+    setMusicOn,
     tonightCandle = null,
     bites = 0,
     showHitAreas, setShowHitAreas,
@@ -801,11 +821,40 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
             {/* Win Banner - Centered properly */}
             {isWon && (
-            <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[60]">
+            <div className="fixed inset-0 flex flex-col items-center justify-center gap-6 pointer-events-none z-[60] px-4">
                 <div className="animate-bounce will-change-transform">
-                    <div className="bg-amber-500/90 px-10 py-6 rounded-full border-4 border-amber-200 text-white font-bold text-4xl md:text-6xl shadow-[0_0_80px_rgba(245,158,11,1.0)] text-center w-max mx-auto">
+                    <div className="bg-amber-500/90 px-8 md:px-10 py-5 md:py-6 rounded-full border-4 border-amber-200 text-white font-bold text-3xl md:text-6xl shadow-[0_0_80px_rgba(245,158,11,1.0)] text-center max-w-[92vw] mx-auto">
                         {isDonut ? t.donutWin : t.winMessage}
                     </div>
+                </div>
+                {/* Always a way on: mute the music, play again, or back to the menu */}
+                <div data-win-actions className="flex flex-wrap justify-center gap-2 pointer-events-auto">
+                    <button
+                        type="button"
+                        data-action="music"
+                        aria-pressed={!musicOn}
+                        onClick={() => setMusicOn(!musicOn)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-slate-900/90 border border-amber-400/60 text-amber-200 font-bold text-sm md:text-base shadow-lg hover:bg-slate-800"
+                    >
+                        {musicOn ? <MusicOffIcon className="w-5 h-5" /> : <MusicOnIcon className="w-5 h-5" />}
+                        {musicOn ? t.muteMusic : t.unmuteMusic}
+                    </button>
+                    <button
+                        type="button"
+                        data-action="again"
+                        onClick={onReset}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-amber-500 text-slate-900 font-bold text-sm md:text-base shadow-lg hover:bg-amber-400"
+                    >
+                        <ResetIcon className="w-5 h-5" /> {t.playAgain}
+                    </button>
+                    <button
+                        type="button"
+                        data-action="menu"
+                        onClick={onMenu}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-slate-900/90 border border-white/30 text-white font-bold text-sm md:text-base shadow-lg hover:bg-slate-800"
+                    >
+                        <MenuIcon className="w-5 h-5" /> {t.backToMenu}
+                    </button>
                 </div>
             </div>
             )}
@@ -880,6 +929,26 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                             </button>
                          </div>
                     </div>
+
+                    {/* Victory music */}
+                    <label className="flex items-center justify-between gap-3 p-2 rounded-lg bg-black/30 cursor-pointer">
+                        <span className="flex flex-col text-start">
+                            <span className="text-sm text-gray-200 font-bold">{t.musicLabel}</span>
+                            <span className="text-xs text-gray-400">{t.musicHint}</span>
+                        </span>
+                        <span className="relative inline-flex shrink-0">
+                            <input
+                                type="checkbox"
+                                role="switch"
+                                data-setting="music"
+                                checked={musicOn}
+                                onChange={(e) => setMusicOn(e.target.checked)}
+                                className="peer sr-only"
+                            />
+                            <span className="w-11 h-6 rounded-full bg-slate-600 peer-checked:bg-amber-500 transition-colors" />
+                            <span className="absolute top-0.5 start-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 rtl:peer-checked:-translate-x-5" />
+                        </span>
+                    </label>
 
                     {/* Show the 3D hand */}
                     <label className="flex items-center justify-between gap-3 p-2 rounded-lg bg-black/30 cursor-pointer">

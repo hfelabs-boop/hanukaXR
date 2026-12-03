@@ -130,6 +130,8 @@ interface GameSceneProps {
   lang?: 'he' | 'en';
   /** Show the 3D hand mirroring the player's hand */
   showHand?: boolean;
+  /** Win music silenced */
+  musicMuted?: boolean;
   onBiteProgress?: (bites: number) => void;
   
   // Calibration
@@ -157,6 +159,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
     activity = 'menorah',
     lang = 'he',
     showHand = true,
+    musicMuted = false,
     onBiteProgress,
     showHitAreas,
     hitAreaOpacity,
@@ -263,7 +266,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
             <DonutTracker debugMode={debugMode} onStatusChange={onHandStatusChange} />
 
             <DonutGame key={resetKey} lang={lang} onWin={handleWin} onProgress={onBiteProgress} />
-            <AudioSystem isWon={localIsWon} />
+            <AudioSystem isWon={localIsWon} muted={musicMuted} />
           </>
         )}
         {permissionGranted && activity !== 'donut' && (
@@ -298,7 +301,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
             />
             
             {/* Audio System - Plays music and shows visuals on Win */}
-            <AudioSystem isWon={localIsWon} />
+            <AudioSystem isWon={localIsWon} muted={musicMuted} />
           </>
         )}
       </Suspense>

@@ -53,6 +53,22 @@ export default function App() {
 
   const [webglSupported] = useState(isWebGLAvailable);
 
+  // Win music on/off; remembered between visits
+  const [musicOn, setMusicOn] = useState(() => {
+    try {
+      return window.localStorage.getItem('hanukkah-xr-music') !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('hanukkah-xr-music', musicOn ? 'on' : 'off');
+    } catch {
+      // ignore
+    }
+  }, [musicOn]);
+
   // Show the 3D hand that mirrors the player's hand (hand mode); remembered between visits
   const [showHand, setShowHand] = useState(() => {
     try {
@@ -177,7 +193,13 @@ export default function App() {
     setIsHandDetected(false); // Reset detection status visually until updated by tracker
   };
 
-  /** Back to the first screen to pick another activity. */
+  // Another menorah style during a game starts a new game (and stops the win music)
+  const changeTheme = (theme: MenorahTheme) => {
+    setMenorahTheme(theme);
+    if (permissionGranted) handleReset();
+  };
+
+  /** Back to the first screen to pick another activity (stops the win music). */
   const handleMenu = () => {
     setPermissionGranted(false); // unmounts the trackers, which releases the camera
     setStep(GameStep.PERMISSION);
@@ -248,6 +270,7 @@ export default function App() {
           activity={activity}
           lang={lang}
           showHand={showHand}
+          musicMuted={!musicOn}
           onBiteProgress={setBites}
           // Calibration Props
           showHitAreas={showHitAreas}
@@ -285,7 +308,9 @@ export default function App() {
             faceSensitivityY={faceSensitivityY}
             setFaceSensitivityY={setFaceSensitivityY}
             menorahTheme={menorahTheme}
-            setMenorahTheme={setMenorahTheme}
+            setMenorahTheme={changeTheme}
+            musicOn={musicOn}
+            setMusicOn={setMusicOn}
             activity={activity}
             setActivity={setActivity}
             showHand={showHand}

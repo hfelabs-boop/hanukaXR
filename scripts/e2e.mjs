@@ -391,9 +391,29 @@ async function handGame(browser) {
   await page.waitForTimeout(800);
   check(await page.evaluate(() => window.__hxrPositions.handPinch === null && window.__hxrPositions.cursor === null), 'hand and Shamash are cleared after the win');
 
-  // Reset (R) clears the win
-  await page.keyboard.press('r');
+  // Victory music: playing, and can be muted right there from the win screen
+  await page.waitForFunction(() => window.__hxrMusic?.playing, null, { timeout: 10000 });
+  ok('victory music plays at the win');
+  const winActions = page.locator('[data-win-actions]');
+  check(await winActions.isVisible(), 'win screen offers actions (music / play again / menu)');
+  await shot(page, '2-win-actions');
+  await winActions.locator('[data-action="music"]').click();
+  await page.waitForFunction(() => window.__hxrMusic.volume === 0, null, { timeout: 3000 });
+  check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-music') === 'off'), 'music muted from the win screen (and remembered)');
+  await winActions.locator('[data-action="music"]').click();
+  await page.waitForFunction(() => window.__hxrMusic.volume > 0, null, { timeout: 3000 });
+  ok('music un-muted from the win screen');
+
+  // Another style after the win: a fresh game, the music stops
+  await page.getByRole('button', { name: /Menorah Style/ }).click();
+  await page.locator('[data-theme="classic"]').last().click();
   await winBanner(page).waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForFunction(() => !window.__hxrMusic.playing, null, { timeout: 3000 });
+  check(await page.evaluate(() => Number(document.body.dataset.litCandles || 0) === 0), 'changing the style after the win stops the music and starts over');
+  await page.getByRole('button', { name: /Menorah Style/ }).click();
+  await page.locator('[data-theme="realistic"]').last().click();
+  await page.keyboard.press('r');
+  await page.waitForTimeout(300);
   ok('reset (R) restarts the game');
   await page.waitForFunction(() => window.__hxrPositions.handPinch !== null, null, { timeout: 10000 });
   ok('3D hand follows the hand again after reset');
@@ -409,6 +429,11 @@ async function handGame(browser) {
   await handToggle.click();
   await page.waitForFunction(() => window.__hxrPositions.handPinch !== null, null, { timeout: 10000 });
   ok('settings: 3D hand shown again');
+  const musicToggle = page.locator('label:has([data-setting="music"])');
+  check(await musicToggle.isVisible(), 'settings: victory music switch offered');
+  await musicToggle.click();
+  check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-music') === 'off'), 'settings: victory music can be turned off');
+  await musicToggle.click();
   await page.getByText('✕').first().click();
 
   check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
@@ -654,8 +679,13 @@ async function donutGame(browser) {
   await page.waitForTimeout(600);
   await shot(page, '6-donut-finished');
 
-  // Menu -> back to the first screen -> switch to the menorah
-  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.waitForFunction(() => window.__hxrMusic?.playing, null, { timeout: 10000 });
+  ok('victory music plays when the sufganiyah is finished');
+
+  // Menu (from the finish screen) -> back to the first screen, music stops -> switch to the menorah
+  await page.locator('[data-win-actions] [data-action="menu"]').click();
+  await page.waitForFunction(() => !window.__hxrMusic.playing, null, { timeout: 3000 });
+  ok('going to the menu stops the music');
   await page.getByText('What would you like to do?').waitFor({ state: 'visible', timeout: 5000 });
   ok('menu returns to the activity chooser');
   check(await page.evaluate(() => !document.getElementById('input_video')), 'camera preview closed in the menu');

@@ -12,6 +12,18 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three';
+import { Float32BufferAttribute, MeshBasicMaterial } from 'three';
+
+/**
+ * The hand is the player's own hand, so it is always in front of the menorah: it is drawn
+ * last (after the flames), right after the depth buffer is cleared, so nothing in the scene
+ * can hide it while its fingers still hide each other correctly.
+ */
+const HAND_RENDER_ORDER = 1000;
+const depthClearGeometry = new BufferGeometry();
+depthClearGeometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3));
+const depthClearMaterial = new MeshBasicMaterial({ colorWrite: false, depthTest: false, depthWrite: false, transparent: true });
+const clearDepth = (renderer: { clearDepth: () => void }) => renderer.clearDepth();
 import { debugPositions, getSmoothedPinch, handPoseStore } from './tracking';
 import { playAreaFor } from './layout';
 
@@ -307,6 +319,7 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
         envMapIntensity: 0.6,
         emissive: '#3a160c', // fakes light scattering under the skin
         emissiveIntensity: 0.3,
+        transparent: true, // see HAND_RENDER_ORDER (opacity stays 1)
       }),
     [],
   );
@@ -322,6 +335,7 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
         envMapIntensity: 0.7,
         emissive: '#3a160c',
         emissiveIntensity: 0.2,
+        transparent: true,
       }),
     [],
   );
@@ -514,14 +528,22 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
 
   return (
     <group ref={groupRef} visible={false} dispose={null}>
+      {/* Clears the depth buffer just before the hand is drawn (only while the hand is shown) */}
+      <mesh
+        geometry={depthClearGeometry}
+        material={depthClearMaterial}
+        renderOrder={HAND_RENDER_ORDER - 1}
+        frustumCulled={false}
+        onBeforeRender={clearDepth as any}
+      />
       {parts.fingers.map((f, i) => (
-        <mesh key={i} geometry={f.geometry} material={skin} frustumCulled={false} castShadow />
+        <mesh key={i} geometry={f.geometry} material={skin} renderOrder={HAND_RENDER_ORDER} frustumCulled={false} castShadow />
       ))}
       {parts.palm.map((t, i) => (
-        <mesh key={`p${i}`} geometry={t.geometry} material={skin} frustumCulled={false} castShadow />
+        <mesh key={`p${i}`} geometry={t.geometry} material={skin} renderOrder={HAND_RENDER_ORDER} frustumCulled={false} castShadow />
       ))}
-      <mesh geometry={parts.wrist.geometry} material={skin} frustumCulled={false} castShadow />
-      <instancedMesh ref={nailsRef} args={[parts.nail, nailMaterial, FINGERS.length]} frustumCulled={false} />
+      <mesh geometry={parts.wrist.geometry} material={skin} renderOrder={HAND_RENDER_ORDER} frustumCulled={false} castShadow />
+      <instancedMesh ref={nailsRef} args={[parts.nail, nailMaterial, FINGERS.length]} renderOrder={HAND_RENDER_ORDER} frustumCulled={false} />
     </group>
   );
 };

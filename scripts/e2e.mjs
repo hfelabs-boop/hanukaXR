@@ -69,7 +69,7 @@ const FAKE_MEDIAPIPE = `
 window.__fake = window.__fake || { hand: null, face: null, handSends: 0, faceSends: 0 };
 // Open-hand shape (21 landmarks, fingers up) in a 100x100 box; z = rough relative depth
 var HAND_SHAPE = [[50,92,0],[36,83,-1],[26,72,-2],[20,60,-3],[22,46,-4],[38,52,-1],[35,36,-2],[33,26,-3],[32,17,-4],[50,49,-1],[50,31,-2],[50,20,-3],[50,10,-4],[61,52,-1],[64,36,-2],[66,26,-3],[67,18,-4],[71,58,-1],[77,46,-2],[80,38,-3],[83,31,-4]];
-function makeHand(lx, ly, pinch) {
+function makeHand(lx, ly, pinch, lean) {
   const k = 0.0026;
   const pts = HAND_SHAPE.map(([x, y, z]) => ({ x: x * k, y: y * k, z: z * 0.004 }));
   if (pinch) {
@@ -82,14 +82,17 @@ function makeHand(lx, ly, pinch) {
   }
   // Shift so the pinch point (between thumb tip and index tip) is at (lx, ly)
   const ox = lx - (pts[4].x + pts[8].x) / 2, oy = ly - (pts[4].y + pts[8].y) / 2;
-  return pts.map((p) => ({ x: p.x + ox, y: p.y + oy, z: p.z }));
+  // lean: the hand tilted in depth (the palm and wrist further from / nearer to the camera
+  // than the fingertips, like a real hand reaching forward)
+  const py = (pts[4].y + pts[8].y) / 2;
+  return pts.map((p) => ({ x: p.x + ox, y: p.y + oy, z: p.z + (lean || 0) * (p.y - py) }));
 }
 window.Hands = class {
   setOptions() {} onResults(cb) { this.cb = cb; }
   async send({ image }) {
     window.__fake.handSends++;
     const h = window.__fake.hand;
-    this.cb({ image, multiHandLandmarks: h ? [makeHand(h.lx, h.ly, h.pinch)] : [], multiHandedness: h ? [{ label: 'Left' }] : [] });
+    this.cb({ image, multiHandLandmarks: h ? [makeHand(h.lx, h.ly, h.pinch, h.lean)] : [], multiHandedness: h ? [{ label: 'Left' }] : [] });
   }
   close() { return Promise.resolve(); }
 };
@@ -435,6 +438,54 @@ async function handGame(browser) {
   check(await page.evaluate(() => localStorage.getItem('hanukkah-xr-music') === 'off'), 'settings: victory music can be turned off');
   await musicToggle.click();
   await page.getByText('✕').first().click();
+
+  // The 3D hand is the player's own hand: the menorah must never hide it, also when the
+  // palm and wrist are deeper in the scene than the fingertips (a real hand reaching forward).
+  // Draw the hand alone, then the whole scene: every pixel of the hand must stay the same.
+  const onlyHand = (on) => page.evaluate((on) => {
+    let scene = window.__hxrCamera; while (scene.parent) scene = scene.parent;
+    scene.traverse((o) => {
+      if (!(o.isMesh || o.isPoints || o.isSprite || o.isLine) || o.renderOrder >= 999) return;
+      if (on) { o.userData.__was = o.visible; o.visible = false; } else if ('__was' in o.userData) { o.visible = o.userData.__was; delete o.userData.__was; }
+    });
+  }, on);
+  const handOccluded = async (pose, label) => {
+    await page.evaluate((h) => { window.__fake.hand = h; }, pose);
+    await page.waitForTimeout(900);
+    await onlyHand(true);
+    await page.waitForTimeout(300);
+    const handAlone = await page.screenshot();
+    await page.evaluate(() => { window.__fake.hand = null; });
+    await page.waitForTimeout(500);
+    const nothing = await page.screenshot();
+    await onlyHand(false);
+    await page.evaluate((h) => { window.__fake.hand = h; }, pose);
+    await page.waitForTimeout(900);
+    const full = await page.screenshot();
+    await shot(page, `2-hand-over-menorah-${label}`);
+    return page.evaluate(async ([a, n, f]) => {
+      const load = async (b64) => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height).data; };
+      const [da, dn, df] = [await load(a), await load(n), await load(f)];
+      const d = (x, y, i) => Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]);
+      // Skin keeps its hue in light and in shadow; brass (much less blue) or the sky does not
+      const skin = (x, i) => x[i] > 30 && x[i] >= x[i + 2] && x[i + 2] / x[i] > 0.5;
+      let hand = 0, hidden = 0;
+      for (let i = 0; i < da.length; i += 4) {
+        if (d(da, dn, i) < 90 || !skin(da, i)) continue; // not a hand pixel
+        hand++;
+        if (!skin(df, i)) hidden++;
+      }
+      return { hand, hidden: hand ? hidden / hand : 1 };
+    }, [handAlone.toString('base64'), nothing.toString('base64'), full.toString('base64')]);
+  };
+  for (const [label, pose] of [
+    ['leaning', { ...handToImage(CANDLE_X[2], 0.9), pinch: false, lean: -3 }],
+    ['over-stem', { ...handToImage(0, 0.9), pinch: false, lean: -1.5 }],
+  ]) {
+    const r = await handOccluded(pose, label);
+    check(r.hand > 2000 && r.hidden < 0.05, `3D hand in front of the menorah, not hidden by it (${label}: ${r.hand} hand pixels, ${Math.round(r.hidden * 100)}% covered)`);
+  }
+  await set(4.5, -0.5, false);
 
   check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
   await context.close();

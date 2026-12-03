@@ -118,8 +118,8 @@ export const GameLogic: React.FC<GameLogicProps> = ({
                 if (child.isMesh && child.material) {
                     child.material.transparent = true;
                     child.material.opacity = currentOpacity.current;
-                    // Ensure the held candle always renders on top of the Menorah
-                    child.renderOrder = 999;
+                    // The held candle renders on top of the Menorah and of the 3D hand holding it
+                    child.renderOrder = 1001;
                     child.material.depthTest = false;
                     child.material.depthWrite = false;
                 }

@@ -102,8 +102,13 @@ Keyboard: `1`–`8` number of candles, `R` reset, `S` show/hide timer, `H` show/
 
 ## Notes
 
-- In hand mode a 3D hand mirrors the player's hand. It is drawn directly from the 21 tracked
-  MediaPipe landmarks (`components/RealHand.tsx`), seen in first person and sized to the candles.
+- In hand mode a realistic 3D hand mirrors the player's hand. The model is the Babylon.js hand
+  mesh (`public/models/hand-left.glb`, `hand-right.glb`, from the
+  [Babylon.js Assets](https://github.com/BabylonJS/Assets) repository, licensed
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)); `components/RealHand.tsx` poses its
+  bones from the 21 tracked MediaPipe landmarks (rigid palm, each finger bone swings to the
+  measured direction without rolling) and adds the fingernails. Seen in first person and sized
+  to the candles.
 - MediaPipe scripts, WASM and models are loaded from `cdn.jsdelivr.net` at pinned versions
   (see `index.html` and `components/tracking.ts`), and the Fredoka font from Google Fonts, so
   the app needs internet access at runtime.

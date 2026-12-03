@@ -831,6 +831,7 @@ async function realPhotos(browser) {
         const h = window.__hxrHandStore.current;
         return { present: h.present, pinch: h.isPinching, ratio: +h.pinchDistance.toFixed(3) };
       });
+      await shot(page, `7-real-${c.photo.replace('.jpg', '')}-${c.scale}`);
       const okPinch = c.expect === 'pinch' ? settled.pinch : !settled.pinch;
       check(settled.present && okPinch, `${c.label}: ${c.expect === 'pinch' ? 'pinch recognised' : 'not taken for a pinch'} (gap/palm ${settled.ratio})`);
     }

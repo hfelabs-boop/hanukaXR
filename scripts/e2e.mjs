@@ -295,6 +295,7 @@ async function handGame(browser) {
   // Pinch tutorial: show a hand -> pinch -> hold -> done
   const coach = page.locator('[data-coach="pinch"]');
   check(await page.locator('[data-coach="pinch"][data-stage="noHand"]').isVisible(), 'pinch tutorial: asks to raise a hand');
+  check(await page.locator('[data-coach="pinch"] [data-pinch-demo] canvas').isVisible(), 'pinch tutorial: shows the 3D hand pinching the Shamash');
   await shot(page, '2-pinch-coach-nohand');
 
   // Turn on hit-area spheres for the screenshots
@@ -533,6 +534,8 @@ async function allThemes(browser) {
     await page.keyboard.press('1');
     const set = (x, y, pinch) => page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImage(x, y), pinch });
     await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
+    // As for a player: the pinch tutorial is over long before the Shamash can be placed
+    await page.locator('[data-coach="pinch"]').waitFor({ state: 'detached', timeout: 15000 });
     await page.waitForFunction(() => Number(document.body.dataset.litCandles) === 1, null, { timeout: 30000 });
     const before = await page.evaluate(() => window.__hxrRenderer.info.programs.length);
     await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);

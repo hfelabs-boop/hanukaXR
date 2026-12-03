@@ -12,7 +12,7 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three';
-import { Float32BufferAttribute, MeshBasicMaterial } from 'three';
+import { Float32BufferAttribute, MeshBasicMaterial, WebGLRenderer } from 'three';
 
 /**
  * The hand is the player's own hand, so it is always in front of the menorah: it is drawn
@@ -23,8 +23,13 @@ const HAND_RENDER_ORDER = 1000;
 const depthClearGeometry = new BufferGeometry();
 depthClearGeometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3));
 const depthClearMaterial = new MeshBasicMaterial({ colorWrite: false, depthTest: false, depthWrite: false, transparent: true });
-const clearDepth = (renderer: { clearDepth: () => void }) => renderer.clearDepth();
-import { debugPositions, getSmoothedPinch, handPoseStore } from './tracking';
+// WebGL ignores a depth clear while depth writes are off, which depends on what was drawn just
+// before (e.g. a flame): switch them on first.
+const clearDepth = (renderer: WebGLRenderer) => {
+  renderer.state.buffers.depth.setMask(true);
+  renderer.clearDepth();
+};
+import { debugPositions, getSmoothedPinch, handPoseStore, HandPose } from './tracking';
 import { playAreaFor } from './layout';
 
 // =========================================================================================
@@ -298,9 +303,15 @@ interface RealHandProps {
   z?: number;
   /** Hide the hand (e.g. once the game is over, or turned off in the settings) */
   hidden?: boolean;
+  /** Pose source instead of the camera (e.g. the animated hand of the pinch tutorial) */
+  pose?: (time: number) => HandPose;
+  /** Fixed scene position of the anchor point (instead of following the tracked hand) */
+  at?: [number, number, number];
 }
 
-export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY = [-1, 4], z = 0.3, hidden = false }) => {
+export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY = [-1, 4], z = 0.3, hidden = false, pose: poseSource, at }) => {
+  // The game's hand (tracked by the camera) vs. a hand shown on its own (tutorial)
+  const live = !poseSource;
   const size = useThree((state) => state.size);
   const groupRef = useRef<Group>(null);
   const nailsRef = useRef<InstancedMesh>(null);
@@ -389,13 +400,13 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     const group = groupRef.current;
     const nails = nailsRef.current;
     if (!group || !nails) return;
-    const pose = handPoseStore.current;
+    const pose = poseSource ? poseSource(state.clock.elapsedTime) : handPoseStore.current;
     // Pinch anchor: the exact smoothed point the held Shamash uses (shared per frame)
-    const pinchPoint = anchor === 'pinch' ? getSmoothedPinch(state.clock.elapsedTime, delta) : null;
-    if (hidden || !pose.present || pose.landmarks.length < 21 || (anchor === 'pinch' && !pinchPoint)) {
+    const pinchPoint = live && anchor === 'pinch' ? getSmoothedPinch(state.clock.elapsedTime, delta) : null;
+    if (hidden || !pose.present || pose.landmarks.length < 21 || (live && anchor === 'pinch' && !pinchPoint)) {
       group.visible = false;
       tmp.hasSmoothed = false;
-      debugPositions.handPinch = null;
+      if (live) debugPositions.handPinch = null;
       return;
     }
 
@@ -405,8 +416,9 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     const an = tmp.anchorImg;
     if (anchor === 'pinch') an.set((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2, (lm[4].z + lm[8].z) / 2);
     else an.set((lm[0].x + lm[5].x + lm[17].x) / 3, (lm[0].y + lm[5].y + lm[17].y) / 3, (lm[0].z + lm[5].z + lm[17].z) / 3);
-    const anchorX = pinchPoint ? pinchPoint.x : MathUtils.clamp((0.5 - an.x) * area.width * 1.4, -clampX, clampX);
-    const anchorY = pinchPoint ? pinchPoint.y : MathUtils.clamp((0.5 - an.y) * area.height * 1.4, clampY[0], clampY[1]);
+    const anchorX = at ? at[0] : pinchPoint ? pinchPoint.x : MathUtils.clamp((0.5 - an.x) * area.width * 1.4, -clampX, clampX);
+    const anchorY = at ? at[1] : pinchPoint ? pinchPoint.y : MathUtils.clamp((0.5 - an.y) * area.height * 1.4, clampY[0], clampY[1]);
+    const anchorZ = at ? at[2] : z;
 
     // Image -> hand shape (mirrored on X, depth flipped = first person)
     for (let i = 0; i < 21; i++) {
@@ -419,7 +431,7 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
       return;
     }
     const s = PALM_LENGTH / palmLen;
-    const k = 1 - Math.pow(0.5, Math.min(delta, 0.25) * 60); // smoothing against jitter
+    const k = live ? 1 - Math.pow(0.5, Math.min(delta, 0.25) * 60) : 1; // smoothing against jitter
     for (let i = 0; i < 21; i++) {
       tmp.raw[i].multiplyScalar(s);
       if (tmp.hasSmoothed) tmp.pts[i].lerp(tmp.raw[i], k);
@@ -521,21 +533,21 @@ export const RealHand: React.FC<RealHandProps> = ({ anchor, clampX = 5, clampY =
     // --- Place the hand so its pinch point (or palm) sits exactly on the tracked point ---
     if (anchor === 'pinch') tmp.mid.addVectors(P[4], P[8]).multiplyScalar(0.5);
     else tmp.mid.copy(P[0]).add(P[5]).add(P[17]).divideScalar(3);
-    group.position.set(anchorX - tmp.mid.x, anchorY - tmp.mid.y, z - tmp.mid.z);
+    group.position.set(anchorX - tmp.mid.x, anchorY - tmp.mid.y, anchorZ - tmp.mid.z);
     group.visible = true;
-    debugPositions.handPinch = [group.position.x + tmp.mid.x, group.position.y + tmp.mid.y];
+    if (live) debugPositions.handPinch = [group.position.x + tmp.mid.x, group.position.y + tmp.mid.y];
   });
 
   return (
     <group ref={groupRef} visible={false} dispose={null}>
       {/* Clears the depth buffer just before the hand is drawn (only while the hand is shown) */}
-      <mesh
+      {live && <mesh
         geometry={depthClearGeometry}
         material={depthClearMaterial}
         renderOrder={HAND_RENDER_ORDER - 1}
         frustumCulled={false}
         onBeforeRender={clearDepth as any}
-      />
+      />}
       {parts.fingers.map((f, i) => (
         <mesh key={i} geometry={f.geometry} material={skin} renderOrder={HAND_RENDER_ORDER} frustumCulled={false} castShadow />
       ))}

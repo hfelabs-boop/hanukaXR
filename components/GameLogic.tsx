@@ -1,16 +1,13 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Vector3, Quaternion, Group, MathUtils, PointLight } from 'three';
-import { keepOnScreen, useCompactScreen } from './screen';
-import { setDwellCountdown } from './dwellStore';
-import { Html } from '@react-three/drei';
+import { setDwellProgress } from './dwellStore';
 import { debugPositions, getSmoothedPinch, handStore } from './tracking';
 import { CandleGeometry, CANDLE_DATA, Menorah } from './Menorah';
 import { Confetti } from './Confetti';
 import { SHAMASH_ID } from './layout';
 import { MenorahTheme, DEFAULT_THEME, candleStyleFor } from './themes';
 
-const badgePosition = keepOnScreen(56);
 
 // The Shamash is held near its bottom: the pinch point is this far above the candle's base
 // (the candle is 0.8 tall, its flame burns about 1.0 above the base).
@@ -50,19 +47,16 @@ export const GameLogic: React.FC<GameLogicProps> = ({
 }) => {
   const cursorRef = useRef<Group>(null);
   const cursorLightRef = useRef<PointLight>(null);
-  const compact = useCompactScreen();
-  useEffect(() => () => setDwellCountdown(null), []);
+  useEffect(() => () => setDwellProgress(null), []);
   const currentOpacity = useRef(0);
   
   // Game State
   const [litCandleIds, setLitCandleIds] = useState<number[]>([]);
   const [shamashAttached, setShamashAttached] = useState(false);
-  const [dwell, setDwell] = useState<{ text: string; x: number; y: number } | null>(null);
   
   // Logic Refs (to avoid state in loop)
   const currentHoverTargetId = useRef<number | null>(null);
   const hoverStartTime = useRef<number | null>(null);
-  const lastDwellKey = useRef<string | null>(null); // To throttle updates
   
   const tempVec = useMemo(() => new Vector3(), []);
   const handDirection = useMemo(() => new Vector3(), []);
@@ -163,10 +157,6 @@ export const GameLogic: React.FC<GameLogicProps> = ({
         // --- GAME LOGIC INSIDE FRAME ---
         let hoveringAny = false;
         let currentStatusText: string | null = null;
-        // Where the countdown badge is shown: right next to the thing being aimed at
-        let badgeX = 0;
-        let badgeY = 0;
-        const badgeOffset = dwellHeight - 3.8; // calibration slider (0 = default)
 
         if (isGripping && currentOpacity.current > 0.8) {
             const cursorPosition = cursorRef.current.position;
@@ -200,8 +190,6 @@ export const GameLogic: React.FC<GameLogicProps> = ({
                         const remaining = Math.max(0, Math.ceil((duration - elapsed) * 10) / 10);
 
                         currentStatusText = remaining.toFixed(1);
-                        badgeX = candleData.x;
-                        badgeY = worldWickY + 0.9 + badgeOffset;
 
                         if (elapsed >= duration) {
                             const litId = candleData.id;
@@ -248,9 +236,6 @@ export const GameLogic: React.FC<GameLogicProps> = ({
                     const remaining = Math.ceil(duration - elapsed);
                     
                     currentStatusText = remaining.toString();
-                    // Beside the held Shamash (above it there is no room on screen)
-                    badgeX = shamashData.x + 1.3;
-                    badgeY = shamashHitY + 0.6 + badgeOffset;
 
                     if (elapsed >= duration) {
                         setShamashAttached(true);
@@ -268,12 +253,17 @@ export const GameLogic: React.FC<GameLogicProps> = ({
             currentStatusText = null;
         }
 
-        const dwellKey = currentStatusText === null ? null : `${currentStatusText}|${badgeX}|${badgeY}`;
-        if (dwellKey !== lastDwellKey.current) {
-            lastDwellKey.current = dwellKey;
-            setDwell(currentStatusText === null ? null : { text: currentStatusText, x: badgeX, y: badgeY });
-            setDwellCountdown(currentStatusText);
-        }
+        // Progress ring in the overlay (it animates itself from the start time and duration)
+        const hovered = currentHoverTargetId.current;
+        setDwellProgress(
+            currentStatusText !== null && hovered !== null && hoverStartTime.current !== null
+                ? {
+                      kind: hovered === SHAMASH_ID ? 'shamash' : 'candle',
+                      start: hoverStartTime.current,
+                      duration: hovered === SHAMASH_ID ? shamashDuration : lightingDuration,
+                  }
+                : null,
+        );
     }
   });
 
@@ -318,16 +308,6 @@ export const GameLogic: React.FC<GameLogicProps> = ({
       )}
 
       {/* Floating 3D Text */}
-      {/* On phones the countdown is drawn in the bottom-left corner by the overlay instead */}
-      {dwell && !shamashAttached && !compact && (
-         <Html position={[dwell.x, dwell.y, 0]} center zIndexRange={[100, 0]} calculatePosition={badgePosition} style={{ pointerEvents: 'none', transform: 'translate3d(0,0,0)' }}>
-            <div className="flex items-center justify-center w-24 h-24 rounded-full bg-black/75 border-4 border-amber-500 shadow-[0_0_20px_rgba(255,160,0,0.8)]">
-                 <span className="text-amber-400 font-bold text-5xl font-mono drop-shadow-[0_2px_2px_rgba(0,0,0,1)]">
-                    {dwell.text}
-                 </span>
-            </div>
-         </Html>
-      )}
 
       {/* User Cursor */}
       <group ref={cursorRef} visible={false}>

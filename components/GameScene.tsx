@@ -1,5 +1,6 @@
-import React, { Suspense, useState, useEffect, useCallback } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import React, { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Vector3 } from 'three';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Environment, Stars, PerspectiveCamera, PerformanceMonitor } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Menorah } from './Menorah';
@@ -18,12 +19,90 @@ import { RealHand } from './RealHand';
 const ENV_MAP_URL = `${import.meta.env.BASE_URL}hdri/potsdamer_platz_1k.hdr`;
 
 /** Camera that backs away on tall (portrait) screens so the whole menorah stays in view. */
+const CAMERA_TARGET: [number, number, number] = [0, 1, 0];
+const MENORAH_TURN_LIMIT = 0.6; // radians either side of straight on
+const RETURN_DELAY = 2.5; // seconds after the player lets go before the view eases back
+
+/**
+ * Keeps the menorah facing the player:
+ *  - snaps the camera to the front view whenever something is opened (game start, reset,
+ *    back from the menu, another menorah style);
+ *  - a few seconds after the player stops turning the view, eases it back to the front;
+ *  - at the win, a gentle sway instead of a full spin.
+ * The sufganiyah (freeOrbit) can be turned freely and is only reset when opened.
+ */
+const CameraDirector: React.FC<{ homeKey: string; freeOrbit: boolean; won: boolean }> = ({ homeKey, freeOrbit, won }) => {
+  const camera = useThree((state) => state.camera);
+  const controls = useThree((state) => state.controls) as any;
+  const size = useThree((state) => state.size);
+  const interacting = useRef(false);
+  const lastInteraction = useRef(-Infinity);
+  const home = useMemo(() => new Vector3(), []);
+  const desired = useMemo(() => new Vector3(), []);
+  const offset = useMemo(() => new Vector3(), []);
+  const target = useMemo(() => new Vector3(...CAMERA_TARGET), []);
+
+  home.set(...cameraPositionFor(size.width / Math.max(size.height, 1)));
+
+  // Track when the player is turning the view
+  useEffect(() => {
+    if (!controls) return;
+    const onStart = () => {
+      interacting.current = true;
+    };
+    const onEnd = () => {
+      interacting.current = false;
+      lastInteraction.current = performance.now() / 1000;
+    };
+    controls.addEventListener('start', onStart);
+    controls.addEventListener('end', onEnd);
+    return () => {
+      controls.removeEventListener('start', onStart);
+      controls.removeEventListener('end', onEnd);
+    };
+  }, [controls]);
+
+  // Front view on every open
+  useEffect(() => {
+    camera.position.copy(home);
+    if (controls) {
+      controls.target.copy(target);
+      controls.update();
+    } else {
+      camera.lookAt(target);
+    }
+    lastInteraction.current = -Infinity;
+  }, [homeKey, camera, controls]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useFrame((state, delta) => {
+    if (freeOrbit || !controls || interacting.current) return;
+    if (!won && performance.now() / 1000 - lastInteraction.current < RETURN_DELAY) return;
+    desired.copy(home);
+    if (won) {
+      // gentle sway around the menorah
+      const angle = Math.sin(state.clock.elapsedTime * 0.5) * 0.3;
+      offset.subVectors(home, target).applyAxisAngle(UP_AXIS, angle);
+      desired.copy(target).add(offset);
+    }
+    if (camera.position.distanceToSquared(desired) < 1e-6) return;
+    camera.position.lerp(desired, 1 - Math.exp(-Math.min(delta, 0.1) * 2.5));
+    controls.target.lerp(target, 0.2);
+    controls.update();
+  });
+
+  return null;
+};
+
+const UP_AXIS = new Vector3(0, 1, 0);
+
 /** Test hook: exposes the renderer so automated tests can check for shader recompiles. */
 const DebugHook: React.FC = () => {
   const gl = useThree((state) => state.gl);
+  const camera = useThree((state) => state.camera);
   useEffect(() => {
     (window as any).__hxrRenderer = gl;
-  }, [gl]);
+    (window as any).__hxrCamera = camera;
+  }, [gl, camera]);
   return null;
 };
 
@@ -125,16 +204,22 @@ export const GameScene: React.FC<GameSceneProps> = ({
 
       <ResponsiveCamera />
       <DebugHook />
-      <OrbitControls 
-        target={[0, 1, 0]} 
-        enablePan={false} 
-        minPolarAngle={Math.PI / 4} 
+      <OrbitControls
+        makeDefault
+        target={CAMERA_TARGET}
+        enablePan={false}
+        minPolarAngle={Math.PI / 4}
         maxPolarAngle={Math.PI / 2}
+        // The menorah can be turned only a little to the side (the sufganiyah freely)
+        minAzimuthAngle={activity === 'donut' ? -Infinity : -MENORAH_TURN_LIMIT}
+        maxAzimuthAngle={activity === 'donut' ? Infinity : MENORAH_TURN_LIMIT}
         minDistance={4}
         maxDistance={18}
-        // Auto Rotate effect when game is won
-        autoRotate={localIsWon}
-        autoRotateSpeed={2.0}
+      />
+      <CameraDirector
+        homeKey={`${resetKey}|${permissionGranted}|${activity}|${theme}`}
+        freeOrbit={activity === 'donut'}
+        won={localIsWon}
       />
 
       {/* Lighting & Environment */}

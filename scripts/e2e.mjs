@@ -179,17 +179,26 @@ async function startGame(page) {
   await page.locator('#input_video').waitFor({ state: 'attached' });
 }
 
-const dwellBadge = (page) => page.locator('.border-amber-500 span.font-mono');
+const dwellBadge = (page) => page.locator('[data-dwell-hud]');
 const winBanner = (page) => page.getByText('Happy Hanukkah!');
 
-// The countdown badge must be fully visible (inside the viewport) while aiming at a target.
-// Evaluated inside the page on animation frames, so slow screenshots cannot make it vanish.
+// The lighting progress ring must be in view: fully on screen, horizontally centred, near the
+// top (above the candles). Evaluated inside the page on animation frames, so slow screenshots
+// cannot make it vanish.
 const badgeInfo = async (page) => {
   const handle = await page.waitForFunction(() => {
-    const el = document.querySelector('.border-amber-500 span.font-mono');
+    const el = document.querySelector('[data-dwell-hud]');
     if (!el) return false;
-    const r = el.parentElement.getBoundingClientRect();
-    return { text: el.textContent, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+    const r = el.getBoundingClientRect();
+    const centre = (r.left + r.right) / 2;
+    return {
+      kind: el.getAttribute('data-dwell-hud'),
+      text: el.querySelector('[data-dwell-text]')?.textContent,
+      inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      centred: Math.abs(centre - innerWidth / 2) < 4,
+      top: Math.round(r.top),
+      ok: r.top < innerHeight * 0.25,
+    };
   }, null, { polling: 'raf', timeout: 20000 });
   return handle.jsonValue();
 };
@@ -304,6 +313,19 @@ async function handGame(browser) {
   await coach.waitFor({ state: 'detached', timeout: 10000 });
   ok('pinch tutorial closes after success');
 
+  // Orientation: the menorah faces the player. Turning the view is limited and it eases back.
+  const cameraX = () => page.evaluate(() => window.__hxrCamera.position.x);
+  check(Math.abs(await cameraX()) < 0.01, 'menorah shown straight on when the game opens');
+  await page.mouse.move(640, 600);
+  await page.mouse.down();
+  await page.mouse.move(1100, 600, { steps: 12 });
+  const turned = await cameraX();
+  const azimuth = await page.evaluate(() => Math.atan2(window.__hxrCamera.position.x, window.__hxrCamera.position.z));
+  await page.mouse.up();
+  check(Math.abs(azimuth) <= 0.61 && Math.abs(turned) > 0.3, `turning the view is limited (turned to ${azimuth.toFixed(2)} rad)`);
+  await page.waitForFunction(() => Math.abs(window.__hxrCamera.position.x) < 0.05, null, { timeout: 20000 });
+  ok('view eases back to straight on after letting go');
+
   const programs = () => page.evaluate(() => window.__hxrRenderer.info.programs.length);
   const programNames = () => page.evaluate(() => window.__hxrRenderer.info.programs.map((p) => p.cacheKey));
   // Frame-time recorder (rAF intervals), to look for hitches
@@ -315,7 +337,8 @@ async function handGame(browser) {
   });
   let programsAfterFirst = 0;
   await set(CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP, true);
-  { const b = await badgeInfo(page); check(!!b && b.inside, `countdown feedback visible and on screen while aiming at a candle (${b?.text})`); }
+  { const b = await badgeInfo(page); check(!!b && b.inside && b.centred && b.ok && b.kind === 'candle', `progress ring at the top centre while lighting a candle (${JSON.stringify(b)})`); }
+  await shot(page, '2-dwell-ring-candle');
   for (let i = 0; i < CANDLE_X.length; i++) {
     await lightAt(page, () => set(CANDLE_X[i], CANDLE_HIT_Y - FLAME_TIP, true), i + 1, `candle ${i + 1}/8`);
     if (i === 0) {
@@ -332,7 +355,7 @@ async function handGame(browser) {
 
   await page.evaluate(() => { window.__frames = []; });
   await set(0, SHAMASH_HIT_Y - BASE_OFFSET, true);
-  { const b = await badgeInfo(page); check(!!b && b.inside, `countdown feedback visible and on screen while placing the Shamash (${b?.text})`); }
+  { const b = await badgeInfo(page); check(!!b && b.inside && b.centred && b.ok && b.kind === 'shamash', `progress ring at the top centre while placing the Shamash (${JSON.stringify(b)})`); }
   await winBanner(page).waitFor({ state: 'visible', timeout: 20000 });
   ok('Shamash placed -> "Happy Hanukkah!" shown');
   await page.waitForTimeout(1500);
@@ -464,7 +487,7 @@ async function devices(browser) {
   const rotateHint = (page) => page.getByText('סובבו את הטלפון הצידה');
   // Overlays (guides / warnings) must stay fully on screen
   const overlaysOnScreen = (page) => page.evaluate(() =>
-    [...document.querySelectorAll('[data-coach], [data-warning], [data-countdown]')].every((el) => {
+    [...document.querySelectorAll('[data-coach], [data-warning], [data-dwell-hud]')].every((el) => {
       const r = el.getBoundingClientRect();
       return r.width === 0 || (r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1);
     }));
@@ -488,16 +511,9 @@ async function devices(browser) {
     await page.waitForTimeout(1500);
     await shot(page, '5-phone-landscape-game');
     check(await noOverflow(page), 'phone landscape: game fits the screen');
-    // Countdown goes to the bottom-left corner on phones (not over the candle)
+    // Lighting progress ring: top centre, on screen
     await page.evaluate((h) => { window.__fake.hand = h; }, { ...handToImageFor(844, 390, CANDLE_X[0], CANDLE_HIT_Y - FLAME_TIP), pinch: true });
-    const corner = await page.waitForFunction(() => {
-      const el = document.querySelector('[data-countdown="corner"]');
-      if (!el) return false;
-      const r = el.getBoundingClientRect();
-      const inScene = !!document.querySelector('.w-24.border-amber-500');
-      return { left: r.left, bottom: innerHeight - r.bottom, inScene };
-    }, null, { polling: 'raf', timeout: 30000 }).then((h) => h.jsonValue());
-    check(corner.left < 60 && corner.bottom < 160 && !corner.inScene, `phone: countdown shown bottom-left, not over the candle (${JSON.stringify(corner)})`);
+    { const b = await badgeInfo(page); check(b.inside && b.centred, `phone landscape: progress ring at the top centre (${JSON.stringify(b)})`); }
     await shot(page, '5-phone-landscape-countdown');
     check(errors.length === 0, `phone: no errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
     await context.close();
@@ -646,6 +662,8 @@ async function donutGame(browser) {
   await startGame(page);
   await page.getByText('Light 8 candles').waitFor({ state: 'visible', timeout: 10000 });
   ok('switched from the sufganiyah to the menorah');
+  await page.waitForTimeout(500);
+  check(await page.evaluate(() => Math.abs(window.__hxrCamera.position.x) < 0.01), 'menorah shown straight on after coming from the sufganiyah (which was turned)');
 
   check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
   await context.close();

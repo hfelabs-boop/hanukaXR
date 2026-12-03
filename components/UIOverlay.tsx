@@ -5,8 +5,8 @@ import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
 import { PinchCoach } from './PinchCoach';
-import { useDonutCoachStep, useDwellCountdown } from './dwellStore';
-import { useCompactScreen } from './screen';
+import { useDonutCoachStep } from './dwellStore';
+import { DwellHud } from './DwellHud';
 
 interface UIOverlayProps {
   step: GameStep;
@@ -410,8 +410,6 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
   const showPinchCoach = step === GameStep.PLAYING && !isDonut && trackingMode === 'hand' && !isWon && !pinchCoachDone;
 
   // --- Countdown on phones: bottom-left corner instead of next to the target ---
-  const compact = useCompactScreen();
-  const countdown = useDwellCountdown();
   const donutCoach = useDonutCoachStep();
 
   // --- Quick menorah-style popover (in-game) ---
@@ -728,13 +726,11 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
             {/* Bottom Left (Desktop) / Top Left (Mobile): Game Timer */}
             {/* Added landscape optimization to ensure it doesn't float too high */}
-            {/* Bottom-left corner: lighting countdown (phones) above the game timer */}
+            {/* Lighting / Shamash progress: top centre, above the candles */}
+            {!isDonut && <DwellHud lang={lang} />}
+
+            {/* Bottom-left corner: game timer */}
             <div className="absolute bottom-28 md:bottom-4 landscape:bottom-4 left-4 z-40 flex flex-col items-start gap-2 pointer-events-none">
-                {compact && countdown && !isDonut && (
-                    <div data-countdown="corner" className="flex items-center justify-center w-16 h-16 rounded-full bg-black/80 border-4 border-amber-500 shadow-[0_0_16px_rgba(255,160,0,0.7)]">
-                        <span className="text-amber-400 font-bold text-2xl font-mono">{countdown}</span>
-                    </div>
-                )}
                 {showTimer && (
                     <div className="pointer-events-auto">
                         <TimerDisplay startTime={gameStartTime} isWon={isWon} />
@@ -1032,20 +1028,6 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                                 />
                             </div>
                             
-                             {/* Dwell Y Control */}
-                            <div className="flex flex-col gap-1">
-                                <div className="flex justify-between text-xs text-gray-400">
-                                    <span>{t.dwellY}</span>
-                                    <span>{(dwellHeight || 3.8).toFixed(1)}</span>
-                                </div>
-                                <input 
-                                    type="range" 
-                                    min="2.0" max="5.0" step="0.1"
-                                    value={dwellHeight}
-                                    onChange={(e) => setDwellHeight && setDwellHeight(parseFloat(e.target.value))}
-                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer"
-                                />
-                            </div>
 
                         </div>
                     )}

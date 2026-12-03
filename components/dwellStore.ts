@@ -1,16 +1,26 @@
 import { useSyncExternalStore } from 'react';
 
-// The lighting / Shamash countdown, shared between the 3D game logic and the 2D overlay.
-// On phones the countdown is shown in a corner of the screen instead of next to the target
-// (where it would cover the very flame and wick the player is looking at).
-// A tiny external store, so the 10-times-a-second updates re-render only the badge.
+// The lighting / Shamash hold, shared between the 3D game logic and the 2D overlay, which
+// shows it as a progress ring at the top centre of the screen (in view, above the candles,
+// never covering them). The overlay animates the ring itself from `start` and `duration`,
+// so the store changes only when a hold starts or ends.
 
-let current: string | null = null;
+/** What the player is holding the flame over: when it started and how long it must be held. */
+export interface DwellState {
+  kind: 'candle' | 'shamash';
+  /** Date.now() when the hold started */
+  start: number;
+  /** seconds to hold */
+  duration: number;
+}
+
+let current: DwellState | null = null;
 const listeners = new Set<() => void>();
 
-export const setDwellCountdown = (text: string | null) => {
-  if (text === current) return;
-  current = text;
+export const setDwellProgress = (state: DwellState | null) => {
+  if (state === current) return;
+  if (state && current && state.kind === current.kind && state.start === current.start && state.duration === current.duration) return;
+  current = state;
   listeners.forEach((l) => l());
 };
 
@@ -19,7 +29,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export const useDwellCountdown = () => useSyncExternalStore(subscribe, () => current, () => null);
+export const useDwellProgress = () => useSyncExternalStore(subscribe, () => current, () => null);
 
 // ---- Sufganiyah first-time guide step (set by the 3D game, shown by the 2D overlay) ----
 

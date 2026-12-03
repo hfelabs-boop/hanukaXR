@@ -544,7 +544,12 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
           {/* ---------- Step 1: what do you want to do? ---------- */}
           {activity === null && (
             <>
-              <h1 className="text-3xl md:text-5xl font-bold mb-2 mt-10 text-amber-400 font-sans tracking-tight">{t.title}</h1>
+              <img
+                src={`${import.meta.env.BASE_URL}logo.svg`}
+                alt=""
+                className="w-20 h-20 md:w-24 md:h-24 mx-auto mt-10 mb-2 drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
+              />
+              <h1 className="text-3xl md:text-5xl font-bold mb-2 text-amber-400 font-sans tracking-tight">{t.title}</h1>
               <p className="text-xl md:text-3xl mb-6 text-gray-100 font-bold">{t.chooseActivity}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <button

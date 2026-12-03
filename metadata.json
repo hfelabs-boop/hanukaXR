@@ -1,6 +1,6 @@
 {
-  "name": "Hanukkah XR - Virtual Hand-Tracking Menorah (VHTM)",
-  "description": "An interactive WebXR experience where you use hand gestures (pinch) to light the Hanukkah Menorah. Uses computer vision for hand tracking.",
+  "name": "Hanukkah XR – חנוכה XR",
+  "description": "An interactive Hanukkah experience that runs in the browser with just a camera: pinch in the air to light the menorah candles and the Shamash, or bite into a sufganiyah with your mouth. Uses computer vision for hand and face tracking. Hebrew and English.",
   "requestFramePermissions": [
     "camera"
   ],

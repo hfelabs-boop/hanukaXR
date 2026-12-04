@@ -556,7 +556,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
       {building && (
         <div
           data-donut-build-panel
-          className="fixed z-[60] inset-x-0 bottom-0 md:inset-x-auto md:bottom-auto md:top-6 md:end-6 md:w-[26rem] max-h-[40dvh] md:max-h-[calc(100dvh-3rem)] flex flex-col bg-slate-900/95 border border-slate-600 rounded-t-2xl md:rounded-2xl shadow-2xl pointer-events-auto"
+          className="fixed z-[60] inset-x-0 bottom-0 md:inset-x-auto md:bottom-auto md:top-6 md:end-6 md:w-[26rem] max-h-[40dvh] md:max-h-[calc(100dvh-3rem)] flex flex-col bg-slate-900 border border-slate-600 rounded-t-2xl md:rounded-2xl shadow-2xl pointer-events-auto"
           dir={isRTL ? 'rtl' : 'ltr'}
         >
           <div className="px-4 pt-3 pb-2 font-bold text-pink-300 text-start">{DONUT_LABELS[lang].buildTitle}</div>
@@ -1225,7 +1225,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             {isStyleOpen && isDonut && (
                 <div
                     data-donut-style-panel
-                    className="fixed z-[70] inset-x-0 bottom-0 md:inset-x-auto md:bottom-auto md:top-6 md:end-6 md:w-[26rem] max-h-[40dvh] md:max-h-[calc(100dvh-3rem)] flex flex-col bg-slate-900/95 border border-slate-600 rounded-t-2xl md:rounded-2xl shadow-2xl pointer-events-auto"
+                    className="fixed z-[70] inset-x-0 bottom-0 md:inset-x-auto md:bottom-auto md:top-6 md:end-6 md:w-[26rem] max-h-[40dvh] md:max-h-[calc(100dvh-3rem)] flex flex-col bg-slate-900 border border-slate-600 rounded-t-2xl md:rounded-2xl shadow-2xl pointer-events-auto"
                     dir={isRTL ? 'rtl' : 'ltr'}
                 >
                     <div className="px-4 pt-3 pb-2 font-bold text-amber-400 text-start">{DONUT_LABELS[lang].title}</div>

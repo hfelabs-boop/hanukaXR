@@ -1016,7 +1016,8 @@ async function realPhotos(browser) {
       // The first frames of a small, far-away face are noisy (the tracker is still locking
       // on); judge the mouth by its median over the next few seconds, like a player would
       // see it, not by one frame
-      const readings = [];
+      // (a face far away in a corner is only found now and then: the frame that found it counts too)
+      const readings = [mouth.open];
       for (let i = 0; i < 12; i++) {
         await page.waitForTimeout(400);
         const r = await page.evaluate(() => { const m = window.__hxrDonut?.current.mouth; return m && m.present ? m.open : null; });

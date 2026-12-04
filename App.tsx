@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { GameScene } from './components/GameScene';
 import { UIOverlay } from './components/UIOverlay';
 import { AudioContext as ThreeAudioContext } from 'three';
@@ -6,6 +6,7 @@ import { Activity, GameStep } from './types';
 import { MenorahTheme, DEFAULT_THEME, isMenorahTheme } from './components/themes';
 import { isWebGLAvailable } from './components/quality';
 import { gameToday, hanukkahCandleTonight } from './components/hanukkah';
+import { DonutRecipe, DonutStyle, loadCustomRecipe, loadDonutStyle, recipeFor, saveDonutChoice } from './components/donutStyles';
 
 const THEME_STORAGE_KEY = 'hanukkah-xr-theme';
 
@@ -88,6 +89,11 @@ export default function App() {
   // First choice: what to do - light the menorah or eat a sufganiyah (null = not chosen yet)
   const [activity, setActivity] = useState<Activity | null>(null);
   const [bites, setBites] = useState(0);
+  // Sufganiyah style: a ready-made one, or the player's own recipe
+  const [donutStyle, setDonutStyle] = useState<DonutStyle>(loadDonutStyle);
+  const [customRecipe, setCustomRecipe] = useState<DonutRecipe>(loadCustomRecipe);
+  const donutRecipe = useMemo(() => recipeFor(donutStyle, customRecipe), [donutStyle, customRecipe]);
+  useEffect(() => saveDonutChoice(donutStyle, customRecipe), [donutStyle, customRecipe]);
 
   // Dwell Duration Settings (in seconds)
   // `?dwell=<seconds>` / `?shamash=<seconds>` set the starting hold times (handy for testing)
@@ -199,6 +205,13 @@ export default function App() {
     if (permissionGranted) handleReset();
   };
 
+  // Another sufganiyah: a fresh one if this one was already bitten (or finished)
+  const changeDonut = (style: DonutStyle, custom: DonutRecipe) => {
+    setDonutStyle(style);
+    setCustomRecipe(custom);
+    if (permissionGranted && (bites > 0 || isWon)) handleReset();
+  };
+
   /** Back to the first screen to pick another activity (stops the win music). */
   const handleMenu = () => {
     setPermissionGranted(false); // unmounts the trackers, which releases the camera
@@ -272,6 +285,7 @@ export default function App() {
           showHand={showHand}
           musicMuted={!musicOn}
           onBiteProgress={setBites}
+          donutRecipe={donutRecipe}
           // Calibration Props
           showHitAreas={showHitAreas}
           hitAreaOpacity={hitAreaOpacity}
@@ -318,6 +332,9 @@ export default function App() {
             tonightCandle={tonightCandle}
             onMenu={handleMenu}
             bites={bites}
+            donutStyle={donutStyle}
+            customRecipe={customRecipe}
+            onChangeDonut={changeDonut}
             // Calibration Props
             showHitAreas={showHitAreas}
             setShowHitAreas={setShowHitAreas}

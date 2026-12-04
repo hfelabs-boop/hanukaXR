@@ -15,6 +15,7 @@ import { DonutTracker } from './DonutTracker';
 import { DonutGame, DonutPreview } from './DonutGame';
 import { Activity } from '../types';
 import { RealHand } from './RealHand';
+import { DonutRecipe } from './donutStyles';
 
 const ENV_MAP_URL = `${import.meta.env.BASE_URL}hdri/potsdamer_platz_1k.hdr`;
 
@@ -133,6 +134,8 @@ interface GameSceneProps {
   /** Win music silenced */
   musicMuted?: boolean;
   onBiteProgress?: (bites: number) => void;
+  /** Sufganiyah style */
+  donutRecipe?: DonutRecipe;
   
   // Calibration
   showHitAreas?: boolean;
@@ -161,6 +164,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
     showHand = true,
     musicMuted = false,
     onBiteProgress,
+    donutRecipe,
     showHitAreas,
     hitAreaOpacity,
     hitAreaRadius,
@@ -248,7 +252,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
       {/* Game Content */}
       <Suspense fallback={null}>
         {/* Only show the static Menorah if we haven't started playing yet */}
-        {!permissionGranted && activity === 'donut' && <DonutPreview />}
+        {!permissionGranted && activity === 'donut' && <DonutPreview recipe={donutRecipe} />}
         {!permissionGranted && activity !== 'donut' && (
           <group position={[0, -1, 0]}>
               <Menorah 
@@ -265,7 +269,7 @@ export const GameScene: React.FC<GameSceneProps> = ({
           <>
             <DonutTracker debugMode={debugMode} onStatusChange={onHandStatusChange} />
 
-            <DonutGame key={resetKey} lang={lang} onWin={handleWin} onProgress={onBiteProgress} />
+            <DonutGame key={resetKey} lang={lang} onWin={handleWin} onProgress={onBiteProgress} recipe={donutRecipe} />
             <AudioSystem isWon={localIsWon} muted={musicMuted} />
           </>
         )}

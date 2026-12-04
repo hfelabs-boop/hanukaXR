@@ -2,34 +2,44 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BackSide,
+  BoxGeometry,
+  BufferGeometry,
   CanvasTexture,
+  CapsuleGeometry,
   CatmullRomCurve3,
+  Color,
+  DodecahedronGeometry,
   DoubleSide,
   Group,
+  IcosahedronGeometry,
   InstancedMesh,
   LatheGeometry,
   Matrix4,
   Mesh,
   MeshPhysicalMaterial,
+  MeshStandardMaterial,
   Object3D,
   RepeatWrapping,
+  SphereGeometry,
   SRGBColorSpace,
   Vector2,
   Vector3,
   Vector4,
 } from 'three';
 import { useQuality } from './quality';
+import { DRIZZLE_COLOR, DonutRecipe, FILLING_LOOK, GLAZE_COLOR, PRESET_RECIPES, TOPPING_SWATCH, Topping } from './donutStyles';
 
 // =========================================================================================
 // Photo-real sufganiyah, all procedural (no downloads):
 //   - lathe-turned dough with the classic look: golden-brown fried top and bottom and a pale
 //     band around the middle where it floated in the oil
 //   - fried-dough pores (bump map), soft "sheen" of the crust, powdered sugar shell on top
-//   - glossy jam dollop on top, jam core inside
+//   - glossy dollop of the filling on top, the filling's core inside
 //   - bites are carved out in the fragment shader; the inside shows soft crumb with air
-//     pockets and the jam core
-//   - jam oozes out of bites that reach the core: it runs down the side, drips and pools
-//     on the plate; crumbs fall on every bite
+//     pockets and the filling; crumbs fall on every bite
+//   - styles (donutStyles.ts): the filling is only a colour in those shaders; a glaze with a
+//     dripping edge and an optional drizzle is one more layer on the same geometry; the
+//     decorations (sprinkles, nuts, kadayif...) are instanced, one draw call per kind
 // =========================================================================================
 
 /** One bite: [x, y, z, radius] in doughnut-local space */
@@ -186,6 +196,9 @@ export interface BiteUniforms {
   uBites: { value: Vector4[] };
   uBiteCount: { value: number };
   uDonutInv: { value: Matrix4 };
+  /** Colour and glossiness of the filling */
+  uFill: { value: Color };
+  uFillRough: { value: number };
 }
 
 const NOISE_GLSL = /* glsl */ `
@@ -205,13 +218,15 @@ const patchBites = (shader: any, uniforms: BiteUniforms, interior: Interior) => 
   shader.uniforms.uBites = uniforms.uBites;
   shader.uniforms.uBiteCount = uniforms.uBiteCount;
   shader.uniforms.uDonutInv = uniforms.uDonutInv;
+  shader.uniforms.uFill = uniforms.uFill;
+  shader.uniforms.uFillRough = uniforms.uFillRough;
 
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nuniform mat4 uDonutInv;\nvarying vec3 vBitePos;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBitePos = (uDonutInv * modelMatrix * vec4(transformed, 1.0)).xyz;');
 
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\nuniform vec4 uBites[${MAX_BITES}];\nuniform int uBiteCount;\nvarying vec3 vBitePos;\n${NOISE_GLSL}`)
+    .replace('#include <common>', `#include <common>\nuniform vec4 uBites[${MAX_BITES}];\nuniform int uBiteCount;\nuniform vec3 uFill;\nuniform float uFillRough;\nvarying vec3 vBitePos;\n${NOISE_GLSL}`)
     .replace(
       '#include <clipping_planes_fragment>',
       `#include <clipping_planes_fragment>
@@ -237,14 +252,14 @@ const patchBites = (shader: any, uniforms: BiteUniforms, interior: Interior) => 
           float coreDist = length(p * vec3(1.0, 1.9, 1.0));
           jamCore = 1.0 - smoothstep(0.42, 0.5, coreDist + (bNoise(p * 7.0) - 0.5) * 0.12);
           float jamStain = (1.0 - smoothstep(0.5, 0.62, coreDist)) * (1.0 - jamCore);
-          vec3 jam = vec3(0.42, 0.015, 0.04);
-          diffuseColor.rgb = mix(mix(crumb, vec3(0.75, 0.35, 0.3), jamStain * 0.6), jam, jamCore);
+          vec3 jam = uFill * 0.78;
+          diffuseColor.rgb = mix(mix(crumb, mix(crumb, uFill, 0.55), jamStain * 0.6), jam, jamCore);
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        if (!gl_FrontFacing) roughnessFactor = mix(0.9, 0.12, jamCore);`,
+        if (!gl_FrontFacing) roughnessFactor = mix(0.9, uFillRough + 0.05, jamCore);`,
       );
   }
 };
@@ -265,6 +280,10 @@ const createBiteSurfaceMaterial = (uniforms: BiteUniforms, index: number) => {
     shader.uniforms.uBites = uniforms.uBites;
     shader.uniforms.uBiteCount = uniforms.uBiteCount;
     shader.uniforms.uDonutInv = uniforms.uDonutInv;
+    shader.uniforms.uFill = uniforms.uFill;
+    shader.uniforms.uFillRough = uniforms.uFillRough;
+    // which bite this is: a uniform, so that all the cut faces share one compiled shader
+    shader.uniforms.uSelf = { value: index };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform mat4 uDonutInv;\nvarying vec3 vBitePos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBitePos = (uDonutInv * modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -274,6 +293,9 @@ const createBiteSurfaceMaterial = (uniforms: BiteUniforms, index: number) => {
         `#include <common>
         uniform vec4 uBites[${MAX_BITES}];
         uniform int uBiteCount;
+        uniform vec3 uFill;
+        uniform float uFillRough;
+        uniform int uSelf;
         varying vec3 vBitePos;
         ${NOISE_GLSL}
         const vec2 OUTLINE[${PROFILE.length}] = vec2[](${OUTLINE_GLSL});
@@ -296,7 +318,7 @@ const createBiteSurfaceMaterial = (uniforms: BiteUniforms, index: number) => {
         if (length(p.xz) > outlineRadius(p.y) * 0.995) discard;
         for (int i = 0; i < ${MAX_BITES}; i++) {
           if (i >= uBiteCount) break;
-          if (i != ${index} && distance(p, uBites[i].xyz) < uBites[i].w) discard;
+          if (i != uSelf && distance(p, uBites[i].xyz) < uBites[i].w) discard;
         }`,
       )
       .replace(
@@ -311,13 +333,13 @@ const createBiteSurfaceMaterial = (uniforms: BiteUniforms, index: number) => {
         float coreDist = length(p * vec3(1.0, 1.9, 1.0)) + (bNoise(p * 7.0) - 0.5) * 0.1;
         float jamCore = 1.0 - smoothstep(0.44, 0.5, coreDist);
         float jamStain = (1.0 - smoothstep(0.5, 0.66, coreDist)) * (1.0 - jamCore);
-        vec3 jam = vec3(0.55, 0.02, 0.06);
-        diffuseColor.rgb = mix(mix(crumb, vec3(0.86, 0.45, 0.38), jamStain * 0.7), jam, jamCore);`,
+        vec3 jam = uFill;
+        diffuseColor.rgb = mix(mix(crumb, mix(crumb, uFill, 0.6), jamStain * 0.7), jam, jamCore);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.92, 0.06, jamCore);`,
+        roughnessFactor = mix(0.92, uFillRough, jamCore);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -327,9 +349,11 @@ const createBiteSurfaceMaterial = (uniforms: BiteUniforms, index: number) => {
         normal = normalize(normal + (vec3(bNoise(p * 40.0 + 3.1), bNoise(p * 40.0 + 7.7), bNoise(p * 40.0 + 1.3)) - 0.5) * 0.9 * (1.0 - jamCore) * (0.5 + h0));`,
       );
   };
-  m.customProgramCacheKey = () => `sufganiyah-bite-${index}`;
+  m.customProgramCacheKey = () => 'sufganiyah-bite';
   return m;
 };
+
+const WARM_UP_BITE: Bite = [0, 0.3, 0, 0.001];
 
 const BiteSurface: React.FC<{ bite: Bite; index: number; uniforms: BiteUniforms }> = ({ bite, index, uniforms }) => {
   const material = useMemo(() => createBiteSurfaceMaterial(uniforms, index), [uniforms, index]);
@@ -341,10 +365,225 @@ const BiteSurface: React.FC<{ bite: Bite; index: number; uniforms: BiteUniforms 
   );
 };
 
+// ------------------------------------- glaze --------------------------------------------
+
+/** Glaze coverage: the whole dome, ending in a wavy edge with drips down the side. */
+const createGlazeAlpha = () => {
+  const w = 1024;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#fff';
+  // wavy edge (whole waves, so it joins up around the sufganiyah)
+  const edge = (x: number) => {
+    const a = (x / w) * Math.PI * 2;
+    return h * (0.415 + 0.022 * Math.sin(a * 5 + 0.6) + 0.014 * Math.sin(a * 11 + 2.1) + 0.008 * Math.sin(a * 23 + 4.0));
+  };
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let x = 0; x <= w; x += 2) ctx.lineTo(x, edge(x));
+  ctx.lineTo(w, 0);
+  ctx.closePath();
+  ctx.fill();
+  // drips
+  const drips = [0.06, 0.2, 0.31, 0.47, 0.58, 0.73, 0.86, 0.95];
+  drips.forEach((u, i) => {
+    const x = u * w;
+    const len = h * (0.035 + 0.05 * ((i * 37) % 10) / 10);
+    const half = 9 + ((i * 53) % 7);
+    for (const dx of [-w, 0, w]) {
+      ctx.beginPath();
+      ctx.moveTo(x + dx - half * 1.8, edge(x) - 6);
+      ctx.quadraticCurveTo(x + dx - half, edge(x) + len * 0.4, x + dx - half, edge(x) + len);
+      ctx.arc(x + dx, edge(x) + len, half, Math.PI, 0, true);
+      ctx.quadraticCurveTo(x + dx + half, edge(x) + len * 0.4, x + dx + half * 1.8, edge(x) - 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+  });
+  const tex = new CanvasTexture(c);
+  tex.wrapS = RepeatWrapping;
+  return tex;
+};
+let glazeAlpha: CanvasTexture | null = null;
+
+// Top of the sufganiyah: for a distance from the axis, the height and the position along
+// the texture (v). Used to draw straight drizzle lines and to place the decorations.
+const TOP_SAMPLES = (() => {
+  const n = 400;
+  const pts = profilePoints(n);
+  const out: { r: number; y: number; v: number }[] = [];
+  for (let i = n; i >= 0; i--) {
+    if (pts[i].y < 0.05) break;
+    out.push({ r: pts[i].x, y: pts[i].y, v: i / n });
+  }
+  return out; // from the axis outwards
+})();
+const topAt = (radius: number) => {
+  for (let i = 1; i < TOP_SAMPLES.length; i++) {
+    const a = TOP_SAMPLES[i - 1];
+    const b = TOP_SAMPLES[i];
+    if (radius <= b.r) {
+      const t = (radius - a.r) / Math.max(b.r - a.r, 1e-6);
+      return { y: a.y + (b.y - a.y) * t, v: a.v + (b.v - a.v) * t, slope: (b.y - a.y) / Math.max(b.r - a.r, 1e-6) };
+    }
+  }
+  const last = TOP_SAMPLES[TOP_SAMPLES.length - 1];
+  return { y: last.y, v: last.v, slope: -4 };
+};
+
+/** Glaze colour with an optional drizzle: thin parallel lines across the top. */
+const glazeMaps = new Map<string, CanvasTexture>();
+const getGlazeMap = (color: string, drizzle: string | null) => {
+  const key = `${color}|${drizzle}`;
+  const cached = glazeMaps.get(key);
+  if (cached) return cached;
+  const w = 1024;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, w, h);
+  if (drizzle) {
+    ctx.fillStyle = drizzle;
+    const width = 0.028; // line thickness in sufganiyah units
+    for (let line = -0.84; line <= 0.84; line += 0.14) {
+      const reach = Math.sqrt(0.92 * 0.92 - line * line);
+      for (let t = -reach; t <= reach; t += 0.003) {
+        // a slightly wavy line across the top, seen from above
+        const x = line + 0.02 * Math.sin(t * 9 + line * 30);
+        const z = t;
+        const radius = Math.max(Math.hypot(x, z), 0.02);
+        const u = (Math.atan2(x, z) / (Math.PI * 2) + 1) % 1; // as LatheGeometry maps it
+        const { v } = topAt(radius);
+        const dv = Math.abs(topAt(radius + 0.01).v - v) / 0.01; // texture v per unit of radius
+        const ru = Math.min(((width / 2) / (Math.PI * 2 * radius)) * w, w * 0.25);
+        const rv = Math.max((width / 2) * dv * h, 1.2);
+        for (const du of [-1, 0, 1]) {
+          ctx.beginPath();
+          ctx.ellipse((u + du) * w, (1 - v) * h, ru, rv, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  tex.wrapS = RepeatWrapping;
+  tex.anisotropy = 8;
+  glazeMaps.set(key, tex);
+  return tex;
+};
+
+// ----------------------------------- decorations ----------------------------------------
+
+interface ToppingLook {
+  geometry: () => BufferGeometry;
+  count: number;
+  /** size range (scale of the geometry) */
+  size: [number, number];
+  /** stretch along the piece's own x / y / z */
+  stretch: [number, number, number];
+  roughness: number;
+  metalness: number;
+  /** how far from the axis the pieces are scattered */
+  ring: [number, number];
+}
+const toppingGeometry: Partial<Record<Topping, BufferGeometry>> = {};
+const TOPPING_LOOK: Record<Topping, ToppingLook> = {
+  sprinkles: { geometry: () => new CapsuleGeometry(0.35, 1.6, 2, 6), count: 130, size: [0.026, 0.032], stretch: [1, 1, 1], roughness: 0.35, metalness: 0, ring: [0.3, 0.84] },
+  pistachio: { geometry: () => new DodecahedronGeometry(1, 0), count: 110, size: [0.018, 0.04], stretch: [1.2, 0.6, 0.9], roughness: 0.8, metalness: 0, ring: [0.28, 0.82] },
+  hazelnut: { geometry: () => new IcosahedronGeometry(1, 0), count: 60, size: [0.035, 0.062], stretch: [1.1, 0.7, 1], roughness: 0.65, metalness: 0, ring: [0.3, 0.8] },
+  kadayif: { geometry: () => new BoxGeometry(1, 1, 1), count: 220, size: [0.09, 0.17], stretch: [1, 0.07, 0.07], roughness: 0.55, metalness: 0, ring: [0.26, 0.8] },
+  gold: { geometry: () => new SphereGeometry(1, 10, 8), count: 46, size: [0.022, 0.034], stretch: [1, 1, 1], roughness: 0.22, metalness: 1, ring: [0.3, 0.84] },
+  coconut: { geometry: () => new BoxGeometry(1, 1, 1), count: 200, size: [0.035, 0.07], stretch: [1, 0.08, 0.3], roughness: 0.9, metalness: 0, ring: [0.26, 0.86] },
+};
+
+/** Decorations vanish with the bite that takes the spot they lie on. */
+const patchToppingBites = (shader: any, uniforms: BiteUniforms) => {
+  shader.uniforms.uBites = uniforms.uBites;
+  shader.uniforms.uBiteCount = uniforms.uBiteCount;
+  shader.uniforms.uDonutInv = uniforms.uDonutInv;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nuniform mat4 uDonutInv;\nvarying vec3 vPiece;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPiece = (uDonutInv * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\nuniform vec4 uBites[${MAX_BITES}];\nuniform int uBiteCount;\nvarying vec3 vPiece;`)
+    .replace(
+      '#include <clipping_planes_fragment>',
+      `#include <clipping_planes_fragment>
+      for (int i = 0; i < ${MAX_BITES}; i++) {
+        if (i >= uBiteCount) break;
+        if (distance(vPiece, uBites[i].xyz) < uBites[i].w + 0.03) discard;
+      }`,
+    );
+};
+
+const ToppingLayer: React.FC<{ kind: Topping; seed: number; uniforms: BiteUniforms; lift: number }> = ({ kind, seed, uniforms, lift }) => {
+  const ref = useRef<InstancedMesh>(null);
+  const look = TOPPING_LOOK[kind];
+  const geometry = (toppingGeometry[kind] ??= look.geometry());
+  const material = useMemo(() => {
+    const m = new MeshStandardMaterial({ roughness: look.roughness, metalness: look.metalness, envMapIntensity: look.metalness ? 1.4 : 0.6 });
+    m.onBeforeCompile = (shader) => patchToppingBites(shader, uniforms);
+    m.customProgramCacheKey = () => 'sufganiyah-topping';
+    return m;
+  }, [look, uniforms]);
+  useEffect(() => () => material.dispose(), [material]);
+
+  useEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    // the same scatter every time (so a style always looks the same)
+    let state = 9301 + seed * 7919;
+    const random = () => ((state = (state * 16807) % 2147483647) / 2147483647);
+    const colors = TOPPING_SWATCH[kind];
+    const color = new Color();
+    const normal = new Vector3();
+    const tangent = new Vector3();
+    const side = new Vector3();
+    const basis = new Matrix4();
+    const dummy = new Object3D();
+    for (let i = 0; i < look.count; i++) {
+      const angle = random() * Math.PI * 2;
+      const radius = Math.sqrt(look.ring[0] ** 2 + random() * (look.ring[1] ** 2 - look.ring[0] ** 2));
+      const { y, slope } = topAt(radius);
+      const sx = Math.sin(angle);
+      const cz = Math.cos(angle);
+      normal.set(-slope * sx, 1, -slope * cz).normalize();
+      // lying on the surface, turned at random
+      tangent.set(random() - 0.5, random() - 0.5, random() - 0.5);
+      tangent.addScaledVector(normal, -tangent.dot(normal)).normalize();
+      side.crossVectors(tangent, normal);
+      basis.makeBasis(tangent, normal, side);
+      dummy.quaternion.setFromRotationMatrix(basis);
+      const size = look.size[0] + random() * (look.size[1] - look.size[0]);
+      dummy.scale.set(size * look.stretch[0], size * look.stretch[1], size * look.stretch[2]);
+      // on top of the coating; long pieces pile up a little
+      const pile = kind === 'kadayif' || kind === 'coconut' ? random() * 0.03 : 0;
+      dummy.position.set(radius * sx, y, radius * cz).addScaledVector(normal, lift + size * look.stretch[1] * 0.5 + pile);
+      if (kind === 'kadayif') dummy.rotateZ((random() - 0.5) * 0.5);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, color.set(colors[Math.floor(random() * colors.length)]));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [kind, seed, look, lift]);
+
+  return <instancedMesh ref={ref} args={[geometry, material, look.count]} frustumCulled={false} />;
+};
+
 // --------------------------------------- model ------------------------------------------
 
 /** The doughnut itself. `bites` are carved out of it. */
-export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites }) => {
+export const Sufganiyah: React.FC<{ bites?: Bite[]; recipe?: DonutRecipe }> = ({ bites, recipe = PRESET_RECIPES.classic }) => {
   const quality = useQuality();
   const groupRef = useRef<Group>(null);
   const uniforms = useMemo<BiteUniforms>(
@@ -352,9 +591,16 @@ export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites }) => {
       uBites: { value: Array.from({ length: MAX_BITES }, () => new Vector4()) },
       uBiteCount: { value: 0 },
       uDonutInv: { value: new Matrix4() },
+      uFill: { value: new Color() },
+      uFillRough: { value: 0.1 },
     }),
     [],
   );
+  // The filling is only a colour and a glossiness: changing it never touches the shaders
+  const filling = FILLING_LOOK[recipe.filling];
+  uniforms.uFill.value.set(filling.color);
+  uniforms.uFillRough.value = filling.roughness;
+  const glazed = recipe.coating !== 'sugar';
   const list = bites ?? [];
   const count = Math.min(list.length, MAX_BITES);
   for (let i = 0; i < count; i++) uniforms.uBites.value[i].set(...list[i]);
@@ -401,6 +647,30 @@ export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites }) => {
     return m;
   }, [sugar, bump, uniforms]);
 
+  // Glaze: one more layer on the same geometry, cut off at a dripping edge
+  const glazeMaterial = useMemo(() => {
+    const m = new MeshPhysicalMaterial({
+      alphaMap: (glazeAlpha ??= createGlazeAlpha()),
+      alphaTest: 0.5,
+      roughness: 0.16,
+      metalness: 0,
+      clearcoat: 1,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.3,
+      side: DoubleSide,
+    });
+    m.onBeforeCompile = (shader) => patchBites(shader, uniforms, 'none');
+    m.customProgramCacheKey = () => 'sufganiyah-glaze';
+    return m;
+  }, [uniforms]);
+  if (recipe.coating !== 'sugar') {
+    const map = getGlazeMap(GLAZE_COLOR[recipe.coating], recipe.drizzle === 'none' ? null : DRIZZLE_COLOR[recipe.drizzle]);
+    if (glazeMaterial.map !== map) {
+      // (the material always has a map once it is first shown, so this is not a recompile)
+      glazeMaterial.map = map;
+    }
+  }
+
   const jamMaterial = useMemo(() => {
     const m = new MeshPhysicalMaterial({
       color: '#9a0b22',
@@ -422,7 +692,13 @@ export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites }) => {
     doughMaterial.dispose();
     sugarMaterial.dispose();
     jamMaterial.dispose();
-  }, [doughMaterial, sugarMaterial, jamMaterial]);
+    glazeMaterial.dispose();
+  }, [doughMaterial, sugarMaterial, jamMaterial, glazeMaterial]);
+  // The dollop on top is the filling
+  jamMaterial.color.set(recipe.filling === 'jam' ? '#9a0b22' : filling.color);
+  jamMaterial.roughness = filling.roughness;
+  jamMaterial.clearcoatRoughness = 0.05 + filling.roughness * 0.6;
+  jamMaterial.envMapIntensity = filling.roughness < 0.2 ? 1.6 : 0.8;
 
   useFrame(() => {
     if (!groupRef.current) return;
@@ -433,8 +709,14 @@ export const Sufganiyah: React.FC<{ bites?: Bite[] }> = ({ bites }) => {
   return (
     <group ref={groupRef} dispose={null}>
       <mesh geometry={geometry} material={doughMaterial} castShadow receiveShadow />
-      <mesh geometry={geometry} material={sugarMaterial} scale={1.006} renderOrder={1} />
-      {list.slice(0, MAX_BITES).map((bite, i) => (
+      <mesh geometry={geometry} material={sugarMaterial} scale={1.006} renderOrder={1} visible={!glazed} />
+      {glazed && <mesh geometry={geometry} material={glazeMaterial} scale={1.014} castShadow />}
+      {recipe.toppings.map((kind, i) => (
+        <ToppingLayer key={kind} kind={kind} seed={i + 1} uniforms={uniforms} lift={glazed ? 0.012 : 0.004} />
+      ))}
+      {/* Before the first bite: a speck inside the dough, so the cut-face shader is compiled
+          while loading and not at the first bite */}
+      {(list.length ? list.slice(0, MAX_BITES) : [WARM_UP_BITE]).map((bite, i) => (
         <BiteSurface key={i} bite={bite} index={i} uniforms={uniforms} />
       ))}
       {/* Jam dollop on top, where the filling was piped in */}

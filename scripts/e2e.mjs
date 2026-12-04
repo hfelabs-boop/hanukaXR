@@ -770,6 +770,115 @@ async function donutGame(browser) {
   await context.close();
 }
 
+async function donutStyles(browser) {
+  console.log('\n[9] Sufganiyah styles');
+  const STYLES = ['classic', 'dubai', 'nutella', 'royal', 'party', 'custom'];
+  const { page, context, errors } = await newPage(browser, { fakeMediapipe: true });
+  await page.getByRole('button', { name: /EN/ }).click();
+  await page.locator('[data-activity="donut"]').click();
+  check(await page.locator('[data-donut-style]').count() === 6, 'six sufganiyah styles to choose from (classic + 5)');
+  check(await page.locator('[data-donut-style="classic"][aria-checked="true"]').count() === 1, 'classic is the default style');
+
+  const setFace = (nx, ny, open) => page.evaluate((f) => { window.__fake.face = f; }, { nx, ny, open });
+  const bitesNow = () => page.evaluate(() => Number(document.body.dataset.bites));
+  const programs = () => page.evaluate(() => window.__hxrRenderer.info.programs.length);
+  const clip = { x: 330, y: 140, width: 620, height: 400 };
+  const closeUp = async (name) => { if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, `${name}.png`), clip }); };
+  const chew = async (nx, ny, open = 0.02) => {
+    await setFace(nx, ny, false);
+    await page.waitForTimeout(900);
+    await setFace(nx, ny, open);
+    await page.waitForTimeout(600);
+    await setFace(nx, ny, false);
+    await page.waitForTimeout(400);
+  };
+  const biteTo = async (n, nx, ny, open) => {
+    for (let attempt = 0; attempt < 3 && (await bitesNow()) < n; attempt++) {
+      await chew(nx, ny, open);
+      await page.waitForFunction((k) => Number(document.body.dataset.bites) >= k, n, { timeout: 4000 }).catch(() => {});
+    }
+  };
+
+  // Previews on the first screen
+  for (const style of STYLES) {
+    await page.locator(`[data-donut-style="${style}"]`).click();
+    await page.waitForTimeout(900);
+    await shot(page, `9-preview-${style}`);
+  }
+  check(await page.locator('[data-donut-builder]').isVisible(), '"build your own" opens the builder (coating, filling, decorations)');
+  // Build one: pistachio glaze, nutella filling, sprinkles + gold, white drizzle
+  await page.locator('[data-coating="pistachio"]').click();
+  await page.locator('[data-filling="nutella"]').click();
+  for (const k of await page.locator('[data-topping][aria-pressed="true"]').all()) await k.click();
+  await page.locator('[data-topping="sprinkles"]').click();
+  await page.locator('[data-topping="gold"]').click();
+  await page.locator('[data-topping="coconut"]').click(); // a third one replaces the oldest
+  await page.locator('[data-drizzle="white"]').click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('hanukkah-xr-donut-recipe')));
+  check(saved.coating === 'pistachio' && saved.filling === 'nutella' && saved.drizzle === 'white' && saved.toppings.length === 2 && saved.toppings.join() === 'gold,coconut',
+    `builder choices are kept; a third decoration replaces the oldest (${JSON.stringify(saved)})`);
+  await page.waitForTimeout(900);
+  await shot(page, '9-preview-custom-built');
+  await page.locator('[data-coating="sugar"]').click();
+  check(await page.locator('[data-drizzle]').count() === 0, 'no drizzle offered on powdered sugar');
+  await page.locator('[data-coating="pistachio"]').click();
+
+  await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
+  await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
+
+  // Every style: bites work and biting compiles no shaders (no stutter)
+  for (const style of [...STYLES].reverse()) {
+    if (style !== 'custom') {
+      await page.locator('[data-action="style"]').click();
+      await page.locator(`[data-style-popover] [data-donut-style="${style}"]`).click();
+      await page.locator('[data-style-popover]').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => Number(document.body.dataset.bites) === 0, null, { timeout: 5000 });
+    }
+    await setFace(0.2, 0.5, false);
+    await page.waitForTimeout(1500);
+    await closeUp(`9-fresh-${style}`);
+    const before = await programs();
+    await biteTo(1, 0.45, 0.5, 0.013);
+    await setFace(0.2, 0.5, false);
+    await page.waitForTimeout(900);
+    await closeUp(`9-one-bite-${style}`);
+    await biteTo(2, 0.52, 0.47, 0.013);
+    await biteTo(3, 0.55, 0.53);
+    const b = await bitesNow();
+    await page.waitForTimeout(400);
+    const after = await programs();
+    check(b >= 3, `${style}: bites are taken (${b})`);
+    check(after === before, `${style}: no shader compiled while biting (${before} -> ${after})`);
+    await shot(page, `9-bitten-${style}`);
+  }
+  check(await bitesNow() > 0, 'still mid-game before switching style');
+  // Switching style mid-game starts a fresh sufganiyah
+  await page.locator('[data-action="style"]').click();
+  await page.locator('[data-style-popover] [data-donut-style="royal"]').click();
+  await page.waitForFunction(() => Number(document.body.dataset.bites) === 0, null, { timeout: 5000 });
+  ok('changing style mid-game starts a fresh sufganiyah');
+
+  // The choice is remembered
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('[data-activity="donut"]').click();
+  check(await page.locator('[data-donut-style="royal"][aria-checked="true"]').count() === 1, 'the chosen style is remembered after reloading');
+
+  check(errors.length === 0, `no page/console/network errors${errors.length ? ':\n      ' + errors.join('\n      ') : ''}`);
+  await context.close();
+
+  // Phone portrait: the picker and the builder fit
+  {
+    const { page, context } = await newPage(browser, { fakeMediapipe: true, contextOptions: { isMobile: true, hasTouch: true, deviceScaleFactor: 2, viewport: { width: 390, height: 844 } } });
+    await page.locator('[data-activity="donut"]').click();
+    await page.locator('[data-donut-style="custom"]').click();
+    await page.waitForTimeout(800);
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone portrait: the style builder does not overflow sideways');
+    await page.locator('[data-donut-builder]').scrollIntoViewIfNeeded();
+    await shot(page, '9-phone-builder');
+    await context.close();
+  }
+}
+
 const FIXTURES = new URL('./fixtures/', import.meta.url);
 
 /** Writes an MJPEG "video" of one photo (optionally shrunk, as if farther away) for Chrome's fake webcam. */
@@ -902,7 +1011,7 @@ try {
   // --only <n> runs a single numbered section (handy while developing)
   const onlyIdx = args.indexOf('--only');
   const only = onlyIdx >= 0 ? Number(args[onlyIdx + 1]) : null;
-  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame, realPhotos, hanukkahNights];
+  const sections = [realMediapipe, handGame, faceGame, allThemes, devices, donutGame, realPhotos, hanukkahNights, donutStyles];
   for (let i = 0; i < sections.length; i++) {
     if (only ? only !== i + 1 : (i === 0 || i === 6) && SKIP_REAL) continue; // 1 and 7 need the CDN models
     await sections[i](browser);

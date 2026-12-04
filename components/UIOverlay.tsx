@@ -3,6 +3,8 @@ import { Activity, GameStep } from '../types';
 import { DonutIcon, FaceIcon, HandIcon, MenorahIcon, MenuIcon, MusicOffIcon, MusicOnIcon, PaletteIcon, QuestionIcon, ResetIcon, SettingsIcon } from './Icons';
 import { MenorahTheme } from './themes';
 import { ThemePicker } from './ThemePicker';
+import { DonutStylePicker } from './DonutStylePicker';
+import { DONUT_LABELS, DonutRecipe, DonutStyle } from './donutStyles';
 import { HowItWorks, howItWorksLabel } from './HowItWorks';
 import { PinchCoach } from './PinchCoach';
 import { useDonutCoachStep } from './dwellStore';
@@ -45,6 +47,9 @@ interface UIOverlayProps {
   tonightCandle?: number | null;
   setShowHand: (v: boolean) => void;
   bites?: number;
+  donutStyle: DonutStyle;
+  customRecipe: DonutRecipe;
+  onChangeDonut: (style: DonutStyle, custom: DonutRecipe) => void;
   
   // Calibration
   showHitAreas?: boolean;
@@ -394,6 +399,9 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     setMusicOn,
     tonightCandle = null,
     bites = 0,
+    donutStyle,
+    customRecipe,
+    onChangeDonut,
     showHitAreas, setShowHitAreas,
     hitAreaOpacity, setHitAreaOpacity,
     hitAreaRadius, setHitAreaRadius,
@@ -604,6 +612,10 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                 {t.donutSteps.map((line, i) => (
                   <p key={i}>{line}</p>
                 ))}
+              </div>
+              <div className="mb-6 bg-slate-700/50 p-4 rounded-xl border border-slate-600">
+                <p className="text-sm text-gray-400 mb-3 uppercase tracking-wider font-bold">{DONUT_LABELS[lang].title}</p>
+                <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={onChangeDonut} lang={lang} />
               </div>
               <button
                 onClick={onStart}
@@ -972,8 +984,10 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
                     {/* Menorah style */}
                     <div className="flex flex-col gap-2">
-                         <span className="text-sm text-gray-300 font-bold text-start">{t.menorahStyle}</span>
-                         <ThemePicker value={menorahTheme} onChange={setMenorahTheme} lang={lang} compact />
+                         <span className="text-sm text-gray-300 font-bold text-start">{isDonut ? DONUT_LABELS[lang].title : t.menorahStyle}</span>
+                         {isDonut
+                           ? <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={onChangeDonut} lang={lang} compact />
+                           : <ThemePicker value={menorahTheme} onChange={setMenorahTheme} lang={lang} compact />}
                     </div>
 
                     {/* Row 1: Candle Count */}
@@ -1130,9 +1144,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     <button onClick={onReset} className={`${btn} bg-red-500/80 hover:bg-red-600 text-white`}><ResetIcon className="w-4 h-4" /> {t.resetBtn}</button>
                     <button onClick={onToggleDebug} className={`${btn} ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
                     <button onClick={() => setIsHowOpen(true)} className={`${btn} bg-blue-600/80 hover:bg-blue-600 text-white`}><QuestionIcon className="w-4 h-4" /> {howItWorksLabel(lang)}</button>
-                    {!isDonut && (
-                        <button onClick={() => setIsStyleOpen((v) => !v)} aria-expanded={isStyleOpen} className={`${btn} bg-purple-600/80 hover:bg-purple-600 text-white`}><PaletteIcon className="w-4 h-4" /> {t.menorahStyle}</button>
-                    )}
+                    <button data-action="style" onClick={() => setIsStyleOpen((v) => !v)} aria-expanded={isStyleOpen} className={`${btn} bg-purple-600/80 hover:bg-purple-600 text-white`}><PaletteIcon className="w-4 h-4" /> {isDonut ? DONUT_LABELS[lang].title : t.menorahStyle}</button>
                 </div>
                 {/* Instruction text: only where there is room for it (hidden on phones, where the
                     same steps are shown on the welcome screen) */}
@@ -1160,15 +1172,17 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             {isStyleOpen && (
                 <div className="fixed inset-0 z-[70] pointer-events-auto" onClick={() => setIsStyleOpen(false)}>
                     <div
-                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl p-4"
+                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md max-h-[calc(100dvh-5rem)] overflow-y-auto bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl p-4" data-style-popover
                         onClick={(e) => e.stopPropagation()}
                         dir={isRTL ? 'rtl' : 'ltr'}
                     >
                         <div className="flex justify-between items-center mb-3">
-                            <span className="font-bold text-amber-400">{t.menorahStyle}</span>
+                            <span className="font-bold text-amber-400">{isDonut ? DONUT_LABELS[lang].title : t.menorahStyle}</span>
                             <button onClick={() => setIsStyleOpen(false)} aria-label="Close" className="text-gray-400 hover:text-white">✕</button>
                         </div>
-                        <ThemePicker value={menorahTheme} onChange={(th) => { setMenorahTheme(th); setIsStyleOpen(false); }} lang={lang} compact />
+                        {isDonut
+                          ? <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={(st, c) => { onChangeDonut(st, c); if (st !== 'custom') setIsStyleOpen(false); }} lang={lang} compact />
+                          : <ThemePicker value={menorahTheme} onChange={(th) => { setMenorahTheme(th); setIsStyleOpen(false); }} lang={lang} compact />}
                     </div>
                 </div>
             )}

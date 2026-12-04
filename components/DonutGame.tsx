@@ -9,6 +9,7 @@ import { playAreaFor } from './layout';
 import { Table } from './RealisticMenorah';
 import { useQuality } from './quality';
 import { Bite, Crumbs, MAX_BITES, PLATE_TOP, Plate, Sufganiyah } from './SufganiyahModel';
+import { DonutRecipe } from './donutStyles';
 
 // =========================================================================================
 // Sufganiyah game: a sufganiyah sits on a plate in front of the player (the view can be
@@ -108,7 +109,7 @@ const Setting: React.FC = memo(() => {
 });
 
 /** Slowly turning sufganiyah shown before the game starts. */
-export const DonutPreview: React.FC = () => {
+export const DonutPreview: React.FC<{ recipe?: DonutRecipe }> = ({ recipe }) => {
   const ref = useRef<Group>(null);
   useFrame((_s, delta) => {
     if (ref.current) ref.current.rotation.y += delta * 0.35;
@@ -117,7 +118,7 @@ export const DonutPreview: React.FC = () => {
     <>
       <Setting />
       <group ref={ref} position={DONUT_POSITION} rotation={DONUT_ROTATION} scale={DONUT_SCALE}>
-        <Sufganiyah />
+        <Sufganiyah recipe={recipe} />
       </group>
     </>
   );
@@ -159,9 +160,11 @@ interface DonutGameProps {
   onWin?: () => void;
   /** Called with the percentage of the sufganiyah eaten so far (0-100) */
   onProgress?: (percent: number) => void;
+  /** Coating, filling and decorations */
+  recipe?: DonutRecipe;
 }
 
-export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
+export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress, recipe }) => {
   const size = useThree((state) => state.size);
   const donutRef = useRef<Group>(null);
   const aimRef = useRef<Group>(null);
@@ -308,7 +311,7 @@ export const DonutGame: React.FC<DonutGameProps> = ({ onWin, onProgress }) => {
 
       {!finished && (
         <group ref={donutRef} position={DONUT_POSITION} rotation={DONUT_ROTATION} scale={DONUT_SCALE}>
-          <Sufganiyah bites={biteList} />
+          <Sufganiyah bites={biteList} recipe={recipe} />
         </group>
       )}
 

@@ -987,7 +987,20 @@ async function realPhotos(browser) {
       return m && m.present ? { open: +m.open.toFixed(3) } : false;
     }, null, { timeout: 120000, polling: 500 }).then((r) => r.jsonValue()).catch(() => null);
     check(!!mouth, `${fc.label}: face found (sufganiyah mode)`);
-    if (mouth) check(mouth.open < 0.14, `${fc.label}: closed mouth is not taken for a bite (open ratio ${mouth.open})`);
+    if (mouth) {
+      // The first frames of a small, far-away face are noisy (the tracker is still locking
+      // on); judge the mouth by its median over the next few seconds, like a player would
+      // see it, not by one frame
+      const readings = [];
+      for (let i = 0; i < 12; i++) {
+        await page.waitForTimeout(400);
+        const r = await page.evaluate(() => { const m = window.__hxrDonut?.current.mouth; return m && m.present ? m.open : null; });
+        if (r !== null) readings.push(r);
+      }
+      readings.sort((x, y) => x - y);
+      const median = readings.length ? +readings[Math.floor(readings.length / 2)].toFixed(3) : null;
+      check(median !== null && median < 0.14, `${fc.label}: closed mouth is not taken for a bite (open ratio, median of ${readings.length} frames: ${median}; first frame ${mouth.open})`);
+    }
     await cam.close();
   }
 }

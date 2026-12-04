@@ -50,6 +50,8 @@ interface UIOverlayProps {
   donutStyle: DonutStyle;
   customRecipe: DonutRecipe;
   onChangeDonut: (style: DonutStyle, custom: DonutRecipe) => void;
+  /** The player confirmed the new look: start a fresh sufganiyah if one was bitten */
+  onConfirmDonut: () => void;
   
   // Calibration
   showHitAreas?: boolean;
@@ -402,6 +404,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
     donutStyle,
     customRecipe,
     onChangeDonut,
+    onConfirmDonut,
     showHitAreas, setShowHitAreas,
     hitAreaOpacity, setHitAreaOpacity,
     hitAreaRadius, setHitAreaRadius,
@@ -442,6 +445,12 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
   // --- Quick menorah-style popover (in-game) ---
   const [isStyleOpen, setIsStyleOpen] = useState(false);
+  // The look when the in-game style panel was opened (Cancel goes back to it)
+  const styleBefore = useRef<{ style: DonutStyle; custom: DonutRecipe } | null>(null);
+  const openStyle = () => {
+    if (!isStyleOpen) styleBefore.current = { style: donutStyle, custom: customRecipe };
+    setIsStyleOpen((v) => !v);
+  };
   // "Build your own" on the first screen: the builder is a panel of its own, so that the
   // sufganiyah being built stays in view
   const [isBuilding, setIsBuilding] = useState(false);
@@ -1169,7 +1178,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
                     <button onClick={onReset} className={`${btn} bg-red-500/80 hover:bg-red-600 text-white`}><ResetIcon className="w-4 h-4" /> {t.resetBtn}</button>
                     <button onClick={onToggleDebug} className={`${btn} ${isDebug ? 'bg-green-500/80 text-white' : 'bg-gray-700/80 text-gray-300'}`}>{isDebug ? t.debugOn : t.debugOff}</button>
                     <button onClick={() => setIsHowOpen(true)} className={`${btn} bg-blue-600/80 hover:bg-blue-600 text-white`}><QuestionIcon className="w-4 h-4" /> {howItWorksLabel(lang)}</button>
-                    <button data-action="style" onClick={() => setIsStyleOpen((v) => !v)} aria-expanded={isStyleOpen} className={`${btn} bg-purple-600/80 hover:bg-purple-600 text-white`}><PaletteIcon className="w-4 h-4" /> {isDonut ? DONUT_LABELS[lang].title : t.menorahStyle}</button>
+                    <button data-action="style" onClick={openStyle} aria-expanded={isStyleOpen} className={`${btn} bg-purple-600/80 hover:bg-purple-600 text-white`}><PaletteIcon className="w-4 h-4" /> {isDonut ? DONUT_LABELS[lang].title : t.menorahStyle}</button>
                 </div>
                 {/* Instruction text: only where there is room for it (hidden on phones, where the
                     same steps are shown on the welcome screen) */}
@@ -1194,20 +1203,52 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
             </div>
             
             {/* Quick menorah-style switcher */}
-            {isStyleOpen && (
+            {isStyleOpen && !isDonut && (
                 <div className="fixed inset-0 z-[70] pointer-events-auto" onClick={() => setIsStyleOpen(false)}>
                     <div
-                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md max-h-[calc(100dvh-5rem)] overflow-y-auto bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl p-4" data-style-popover
+                        className="absolute left-1/2 top-16 -translate-x-1/2 w-[92vw] max-w-md max-h-[calc(100dvh-5rem)] overflow-y-auto bg-slate-900/95 border border-slate-600 rounded-2xl shadow-2xl p-4"
                         onClick={(e) => e.stopPropagation()}
                         dir={isRTL ? 'rtl' : 'ltr'}
                     >
                         <div className="flex justify-between items-center mb-3">
-                            <span className="font-bold text-amber-400">{isDonut ? DONUT_LABELS[lang].title : t.menorahStyle}</span>
+                            <span className="font-bold text-amber-400">{t.menorahStyle}</span>
                             <button onClick={() => setIsStyleOpen(false)} aria-label="Close" className="text-gray-400 hover:text-white">✕</button>
                         </div>
-                        {isDonut
-                          ? <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={(st, c) => { onChangeDonut(st, c); if (st !== 'custom') setIsStyleOpen(false); }} lang={lang} compact />
-                          : <ThemePicker value={menorahTheme} onChange={(th) => { setMenorahTheme(th); setIsStyleOpen(false); }} lang={lang} compact />}
+                        <ThemePicker value={menorahTheme} onChange={(th) => { setMenorahTheme(th); setIsStyleOpen(false); }} lang={lang} compact />
+                    </div>
+                </div>
+            )}
+
+            {/* Sufganiyah style, during the game: a sheet at the bottom (a side panel on large
+                screens) that leaves the sufganiyah in view; the look changes at once, Confirm
+                keeps it (and starts a fresh sufganiyah if this one was bitten), Cancel goes back */}
+            {isStyleOpen && isDonut && (
+                <div
+                    data-donut-style-panel
+                    className="fixed z-[70] inset-x-0 bottom-0 md:inset-x-auto md:bottom-auto md:top-6 md:end-6 md:w-[26rem] max-h-[52dvh] md:max-h-[calc(100dvh-3rem)] flex flex-col bg-slate-900/95 border border-slate-600 rounded-t-2xl md:rounded-2xl shadow-2xl pointer-events-auto"
+                    dir={isRTL ? 'rtl' : 'ltr'}
+                >
+                    <div className="px-4 pt-3 pb-2 font-bold text-amber-400 text-start">{DONUT_LABELS[lang].title}</div>
+                    <div className="px-3 pb-2 overflow-y-auto min-h-0">
+                        <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={onChangeDonut} lang={lang} compact />
+                    </div>
+                    <div className="flex gap-2 p-3 pt-2 border-t border-white/10">
+                        <button
+                            type="button"
+                            data-action="style-cancel"
+                            onClick={() => { const b = styleBefore.current; if (b) onChangeDonut(b.style, b.custom); setIsStyleOpen(false); }}
+                            className="flex-1 rounded-xl border-2 border-slate-500 py-2.5 font-bold text-gray-200 hover:bg-slate-700"
+                        >
+                            {DONUT_LABELS[lang].cancel}
+                        </button>
+                        <button
+                            type="button"
+                            data-action="style-confirm"
+                            onClick={() => { setIsStyleOpen(false); onConfirmDonut(); }}
+                            className="flex-[1.6] rounded-xl bg-pink-500 py-2.5 font-bold text-white hover:bg-pink-600 shadow-[0_0_20px_rgba(236,72,153,0.4)]"
+                        >
+                            {bites > 0 || isWon ? DONUT_LABELS[lang].restart : DONUT_LABELS[lang].done}
+                        </button>
                     </div>
                 </div>
             )}

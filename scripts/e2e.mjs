@@ -835,8 +835,9 @@ async function donutStyles(browser) {
   for (const style of [...STYLES].reverse()) {
     if (style !== 'custom') {
       await page.locator('[data-action="style"]').click();
-      await page.locator(`[data-style-popover] [data-donut-style="${style}"]`).click();
-      await page.locator('[data-style-popover]').waitFor({ state: 'detached' });
+      await page.locator(`[data-donut-style-panel] [data-donut-style="${style}"]`).click();
+      await page.locator('[data-action="style-confirm"]').click();
+      await page.locator('[data-donut-style-panel]').waitFor({ state: 'detached' });
       await page.waitForFunction(() => Number(document.body.dataset.bites) === 0, null, { timeout: 5000 });
     }
     await setFace(0.2, 0.5, false);
@@ -859,9 +860,25 @@ async function donutStyles(browser) {
   check(await bitesNow() > 0, 'still mid-game before switching style');
   // Switching style mid-game starts a fresh sufganiyah
   await page.locator('[data-action="style"]').click();
-  await page.locator('[data-style-popover] [data-donut-style="royal"]').click();
+  await page.locator('[data-donut-style-panel] [data-donut-style="royal"]').click();
+  await page.waitForTimeout(500);
+  check(await bitesNow() > 0, 'in-game style panel: choosing a style only previews it, the bitten sufganiyah stays');
+  check(await page.locator('[data-action="style-confirm"]').isVisible() && await page.locator('[data-action="style-cancel"]').isVisible(), 'in-game style panel: Confirm and Cancel buttons');
+  await page.locator('[data-action="style-cancel"]').click();
+  await page.locator('[data-donut-style-panel]').waitFor({ state: 'detached' });
+  check(await bitesNow() > 0, 'Cancel keeps the sufganiyah as it was');
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('[data-activity="donut"]').click();
+  check(await page.locator('[data-donut-style="royal"][aria-checked="true"]').count() === 0, 'Cancel goes back to the earlier style');
+  await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
+  await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
+  await setFace(0.2, 0.5, false);
+  await biteTo(1, 0.45, 0.5, 0.013);
+  await page.locator('[data-action="style"]').click();
+  await page.locator('[data-donut-style-panel] [data-donut-style="royal"]').click();
+  await page.locator('[data-action="style-confirm"]').click();
   await page.waitForFunction(() => Number(document.body.dataset.bites) === 0, null, { timeout: 5000 });
-  ok('changing style mid-game starts a fresh sufganiyah');
+  ok('Confirm: a fresh sufganiyah in the new style');
 
   // The choice is remembered
   await page.reload({ waitUntil: 'load' });

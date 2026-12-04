@@ -209,6 +209,10 @@ export default function App() {
   const changeDonut = (style: DonutStyle, custom: DonutRecipe) => {
     setDonutStyle(style);
     setCustomRecipe(custom);
+  };
+  // The look changes at once (so it can be seen), but a sufganiyah that has been bitten is
+  // only replaced by a fresh one when the player confirms
+  const confirmDonut = () => {
     if (permissionGranted && (bites > 0 || isWon)) handleReset();
   };
 
@@ -335,6 +339,7 @@ export default function App() {
             donutStyle={donutStyle}
             customRecipe={customRecipe}
             onChangeDonut={changeDonut}
+            onConfirmDonut={confirmDonut}
             // Calibration Props
             showHitAreas={showHitAreas}
             setShowHitAreas={setShowHitAreas}

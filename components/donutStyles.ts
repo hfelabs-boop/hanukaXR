@@ -87,6 +87,8 @@ export const DONUT_LABELS: Record<Lang, {
   buildTitle: string;
   edit: string;
   done: string;
+  cancel: string;
+  restart: string;
   eat: string;
   coatings: Record<Coating, string>;
   fillings: Record<Filling, string>;
@@ -104,6 +106,8 @@ export const DONUT_LABELS: Record<Lang, {
     buildTitle: 'בונים סופגנייה',
     edit: 'עריכה',
     done: 'אישור',
+    cancel: 'ביטול',
+    restart: 'אישור – סופגנייה חדשה',
     eat: 'קדימה לאכול!',
     coatings: { sugar: 'אבקת סוכר', milk: 'שוקולד חלב', dark: 'שוקולד מריר', white: 'שוקולד לבן', pink: 'זיגוג תות', caramel: 'קרמל', pistachio: 'פיסטוק' },
     fillings: { jam: 'ריבת תות', pistachio: 'קרם פיסטוק', nutella: 'נוטלה', vanilla: 'קרם וניל', caramel: 'ריבת חלב' },
@@ -121,6 +125,8 @@ export const DONUT_LABELS: Record<Lang, {
     buildTitle: 'Build your sufganiyah',
     edit: 'Edit',
     done: 'Done',
+    cancel: 'Cancel',
+    restart: 'Confirm – new sufganiyah',
     eat: 'Let’s eat!',
     coatings: { sugar: 'Powdered sugar', milk: 'Milk chocolate', dark: 'Dark chocolate', white: 'White chocolate', pink: 'Strawberry glaze', caramel: 'Caramel', pistachio: 'Pistachio' },
     fillings: { jam: 'Strawberry jam', pistachio: 'Pistachio cream', nutella: 'Nutella', vanilla: 'Vanilla cream', caramel: 'Dulce de leche' },

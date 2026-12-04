@@ -868,6 +868,7 @@ async function donutStyles(browser) {
   await page.locator('[data-donut-style-panel]').waitFor({ state: 'detached' });
   check(await bitesNow() > 0, 'Cancel keeps the sufganiyah as it was');
   await page.reload({ waitUntil: 'load' });
+  await page.getByRole('button', { name: /EN/ }).click();
   await page.locator('[data-activity="donut"]').click();
   check(await page.locator('[data-donut-style="royal"][aria-checked="true"]').count() === 0, 'Cancel goes back to the earlier style');
   await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
@@ -882,6 +883,7 @@ async function donutStyles(browser) {
 
   // The choice is remembered
   await page.reload({ waitUntil: 'load' });
+  await page.getByRole('button', { name: /EN/ }).click();
   await page.locator('[data-activity="donut"]').click();
   check(await page.locator('[data-donut-style="royal"][aria-checked="true"]').count() === 1, 'the chosen style is remembered after reloading');
 

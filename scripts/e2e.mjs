@@ -805,7 +805,8 @@ async function donutStyles(browser) {
     await page.waitForTimeout(900);
     await shot(page, `9-preview-${style}`);
   }
-  check(await page.locator('[data-donut-builder]').isVisible(), '"build your own" opens the builder (coating, filling, decorations)');
+  check(await page.locator('[data-donut-build-panel] [data-donut-builder]').isVisible(), '"build your own" opens the builder panel (coating, filling, decorations)');
+  check(await page.getByRole('button', { name: 'Enable Camera Access to Start' }).count() === 0, 'while building, the briefing card is out of the way (the sufganiyah stays in view)');
   // Build one: pistachio glaze, nutella filling, sprinkles + gold, white drizzle
   await page.locator('[data-coating="pistachio"]').click();
   await page.locator('[data-filling="nutella"]').click();
@@ -822,8 +823,12 @@ async function donutStyles(browser) {
   await page.locator('[data-coating="sugar"]').click();
   check(await page.locator('[data-drizzle]').count() === 0, 'no drizzle offered on powdered sugar');
   await page.locator('[data-coating="pistachio"]').click();
-
-  await page.getByRole('button', { name: 'Enable Camera Access to Start' }).click();
+  await page.locator('[data-action="build-done"]').click();
+  await page.locator('[data-donut-build-panel]').waitFor({ state: 'detached' });
+  check(await page.locator('[data-donut-style="custom"][aria-checked="true"]').count() === 1 && await page.locator('[data-donut-edit]').isVisible(), 'Done: back to the briefing with "build your own" chosen and an Edit button');
+  await page.locator('[data-donut-edit]').click();
+  check(await page.locator('[data-coating="pistachio"][aria-pressed="true"]').count() === 1, 'Edit: reopens the builder with the choices kept');
+  await page.locator('[data-action="build-eat"]').click();
   await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
 
   // Every style: bites work and biting compiles no shaders (no stutter)
@@ -871,9 +876,10 @@ async function donutStyles(browser) {
     const { page, context } = await newPage(browser, { fakeMediapipe: true, contextOptions: { isMobile: true, hasTouch: true, deviceScaleFactor: 2, viewport: { width: 390, height: 844 } } });
     await page.locator('[data-activity="donut"]').click();
     await page.locator('[data-donut-style="custom"]').click();
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(1200);
     check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone portrait: the style builder does not overflow sideways');
-    await page.locator('[data-donut-builder]').scrollIntoViewIfNeeded();
+    check(await page.evaluate(() => { const r = document.querySelector('[data-donut-build-panel]').getBoundingClientRect(); return r.top >= window.innerHeight * 0.4 && r.bottom <= window.innerHeight + 1 && r.left >= 0 && r.right <= window.innerWidth; }), 'phone portrait: the builder is a bottom sheet that leaves the top half (the sufganiyah) free');
+    check(await page.locator('[data-action="build-eat"]').isVisible(), 'phone portrait: the "Let\'s eat" button is in view');
     await shot(page, '9-phone-builder');
     await context.close();
   }

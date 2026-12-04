@@ -58,6 +58,10 @@ interface Props {
   lang: 'he' | 'en';
   /** Smaller buttons for the settings sidebar and the in-game popover */
   compact?: boolean;
+  /** 'styles': only the list of styles; 'builder': only the builder; default: both */
+  part?: 'all' | 'styles' | 'builder';
+  /** Where the builder opens as a screen of its own (first screen); called when "build your own" is chosen or edited */
+  onEdit?: () => void;
 }
 
 const chip = (selected: boolean) =>
@@ -72,7 +76,7 @@ const Dot: React.FC<{ colors: string[] }> = ({ colors }) => (
 );
 
 /** Ready-made sufganiyah styles, and the builder for "build your own". */
-export const DonutStylePicker: React.FC<Props> = ({ style, custom, onChange, lang, compact = false }) => {
+export const DonutStylePicker: React.FC<Props> = ({ style, custom, onChange, lang, compact = false, part = 'all', onEdit }) => {
   const t = DONUT_LABELS[lang];
   const set = (patch: Partial<DonutRecipe>) => onChange('custom', { ...custom, ...patch });
   const toggleTopping = (kind: Topping) => {
@@ -91,7 +95,7 @@ export const DonutStylePicker: React.FC<Props> = ({ style, custom, onChange, lan
   );
   return (
     <div className="flex flex-col gap-3">
-      <div className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`} role="radiogroup" aria-label={t.title}>
+      {part !== 'builder' && <div className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`} role="radiogroup" aria-label={t.title}>
         {DONUT_STYLES.map((s) => {
           const selected = s === style;
           return (
@@ -101,7 +105,7 @@ export const DonutStylePicker: React.FC<Props> = ({ style, custom, onChange, lan
               role="radio"
               aria-checked={selected}
               data-donut-style={s}
-              onClick={() => onChange(s, custom)}
+              onClick={() => { onChange(s, custom); if (s === 'custom' && onEdit) onEdit(); }}
               className={`rounded-xl border-2 transition-all flex items-center gap-2 leading-tight text-start
                 ${compact ? 'px-2 py-1.5 text-xs' : 'px-3 py-2 text-sm md:text-base'}
                 ${selected ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-slate-800 border-slate-700 text-gray-400 hover:border-gray-500'}`}
@@ -111,9 +115,15 @@ export const DonutStylePicker: React.FC<Props> = ({ style, custom, onChange, lan
             </button>
           );
         })}
-      </div>
+      </div>}
 
-      {style === 'custom' && (
+      {part === 'styles' && style === 'custom' && onEdit && (
+        <button type="button" data-donut-edit onClick={onEdit} className="self-center rounded-full border border-amber-500/60 bg-amber-500/10 px-4 py-1.5 text-sm font-bold text-amber-300 hover:bg-amber-500/20">
+          ✎ {t.edit}
+        </button>
+      )}
+
+      {part !== 'styles' && style === 'custom' && (
         <div className="flex flex-col gap-2.5 rounded-xl bg-black/30 border border-white/10 p-2.5" data-donut-builder>
           {row(t.coating, null, COATINGS.map((c: Coating) => (
             <button key={c} type="button" data-coating={c} aria-pressed={custom.coating === c} onClick={() => set({ coating: c })} className={chip(custom.coating === c)}>

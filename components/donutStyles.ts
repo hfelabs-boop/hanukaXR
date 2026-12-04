@@ -84,6 +84,10 @@ export const DONUT_LABELS: Record<Lang, {
   toppings: string;
   drizzle: string;
   toppingsHint: string;
+  buildTitle: string;
+  edit: string;
+  done: string;
+  eat: string;
   coatings: Record<Coating, string>;
   fillings: Record<Filling, string>;
   toppingNames: Record<Topping, string>;
@@ -97,6 +101,10 @@ export const DONUT_LABELS: Record<Lang, {
     toppings: 'קישוטים',
     drizzle: 'זילוף',
     toppingsHint: 'עד שניים',
+    buildTitle: 'בונים סופגנייה',
+    edit: 'עריכה',
+    done: 'אישור',
+    eat: 'קדימה לאכול!',
     coatings: { sugar: 'אבקת סוכר', milk: 'שוקולד חלב', dark: 'שוקולד מריר', white: 'שוקולד לבן', pink: 'זיגוג תות', caramel: 'קרמל', pistachio: 'פיסטוק' },
     fillings: { jam: 'ריבת תות', pistachio: 'קרם פיסטוק', nutella: 'נוטלה', vanilla: 'קרם וניל', caramel: 'ריבת חלב' },
     toppingNames: { sprinkles: 'סוכריות צבעוניות', pistachio: 'פיסטוק קצוץ', hazelnut: 'אגוזי לוז', kadayif: 'קדאיף', gold: 'פניני זהב', coconut: 'קוקוס' },
@@ -110,6 +118,10 @@ export const DONUT_LABELS: Record<Lang, {
     toppings: 'Decorations',
     drizzle: 'Drizzle',
     toppingsHint: 'up to two',
+    buildTitle: 'Build your sufganiyah',
+    edit: 'Edit',
+    done: 'Done',
+    eat: 'Let’s eat!',
     coatings: { sugar: 'Powdered sugar', milk: 'Milk chocolate', dark: 'Dark chocolate', white: 'White chocolate', pink: 'Strawberry glaze', caramel: 'Caramel', pistachio: 'Pistachio' },
     fillings: { jam: 'Strawberry jam', pistachio: 'Pistachio cream', nutella: 'Nutella', vanilla: 'Vanilla cream', caramel: 'Dulce de leche' },
     toppingNames: { sprinkles: 'Sprinkles', pistachio: 'Chopped pistachio', hazelnut: 'Hazelnuts', kadayif: 'Kadayif', gold: 'Gold pearls', coconut: 'Coconut' },

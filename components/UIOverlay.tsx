@@ -442,6 +442,11 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
   // --- Quick menorah-style popover (in-game) ---
   const [isStyleOpen, setIsStyleOpen] = useState(false);
+  // "Build your own" on the first screen: the builder is a panel of its own, so that the
+  // sufganiyah being built stays in view
+  const [isBuilding, setIsBuilding] = useState(false);
+  const building = isBuilding && activity === 'donut' && step === GameStep.PERMISSION;
+  useEffect(() => { if (activity !== 'donut') setIsBuilding(false); }, [activity]);
 
   // Default camera-window placement for the current screen. Re-applied when the game starts,
   // the screen is resized / rotated or the language (layout direction) changes - until the
@@ -539,7 +544,27 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
 
   return (
     <div className={`w-full h-full flex flex-col items-center justify-center p-4 text-center pointer-events-none font-sans ${isRTL ? 'rtl' : 'ltr'}`} dir={isRTL ? 'rtl' : 'ltr'}>
-      {step === GameStep.PERMISSION && (
+      {building && (
+        <div
+          data-donut-build-panel
+          className="fixed z-[60] inset-x-0 bottom-0 md:inset-x-auto md:bottom-auto md:top-6 md:end-6 md:w-[26rem] max-h-[52dvh] md:max-h-[calc(100dvh-3rem)] flex flex-col bg-slate-900/95 border border-slate-600 rounded-t-2xl md:rounded-2xl shadow-2xl pointer-events-auto"
+          dir={isRTL ? 'rtl' : 'ltr'}
+        >
+          <div className="px-4 pt-3 pb-2 font-bold text-pink-300 text-start">{DONUT_LABELS[lang].buildTitle}</div>
+          <div className="px-3 pb-2 overflow-y-auto min-h-0">
+            <DonutStylePicker style="custom" custom={customRecipe} onChange={onChangeDonut} lang={lang} part="builder" />
+          </div>
+          <div className="flex gap-2 p-3 pt-2 border-t border-white/10">
+            <button type="button" data-action="build-done" onClick={() => setIsBuilding(false)} className="flex-1 rounded-xl border-2 border-slate-500 py-2.5 font-bold text-gray-200 hover:bg-slate-700">
+              {DONUT_LABELS[lang].done}
+            </button>
+            <button type="button" data-action="build-eat" onClick={() => { setIsBuilding(false); onStart(); }} className="flex-[1.6] rounded-xl bg-pink-500 py-2.5 font-bold text-white hover:bg-pink-600 shadow-[0_0_20px_rgba(236,72,153,0.4)]">
+              {DONUT_LABELS[lang].eat}
+            </button>
+          </div>
+        </div>
+      )}
+      {step === GameStep.PERMISSION && !building && (
         <div className="bg-slate-800/95 p-6 md:p-10 rounded-2xl shadow-2xl border border-slate-600 w-full max-w-2xl pointer-events-auto relative mx-4 max-h-[90vh] overflow-y-auto">
           
           {/* How does it work? */}
@@ -615,7 +640,7 @@ export const UIOverlay: React.FC<UIOverlayProps> = ({
               </div>
               <div className="mb-6 bg-slate-700/50 p-4 rounded-xl border border-slate-600">
                 <p className="text-sm text-gray-400 mb-3 uppercase tracking-wider font-bold">{DONUT_LABELS[lang].title}</p>
-                <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={onChangeDonut} lang={lang} />
+                <DonutStylePicker style={donutStyle} custom={customRecipe} onChange={onChangeDonut} lang={lang} part="styles" onEdit={() => setIsBuilding(true)} />
               </div>
               <button
                 onClick={onStart}

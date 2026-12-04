@@ -897,9 +897,17 @@ async function donutStyles(browser) {
     await page.locator('[data-donut-style="custom"]').click();
     await page.waitForTimeout(1200);
     check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone portrait: the style builder does not overflow sideways');
-    check(await page.evaluate(() => { const r = document.querySelector('[data-donut-build-panel]').getBoundingClientRect(); return r.top >= window.innerHeight * 0.4 && r.bottom <= window.innerHeight + 1 && r.left >= 0 && r.right <= window.innerWidth; }), 'phone portrait: the builder is a bottom sheet that leaves the top half (the sufganiyah) free');
+    check(await page.evaluate(() => { const r = document.querySelector('[data-donut-build-panel]').getBoundingClientRect(); return r.top >= window.innerHeight * 0.58 && r.bottom <= window.innerHeight + 1 && r.left >= 0 && r.right <= window.innerWidth; }), 'phone portrait: the builder is a bottom sheet that leaves the top half (the sufganiyah) free');
     check(await page.locator('[data-action="build-eat"]').isVisible(), 'phone portrait: the "Let\'s eat" button is in view');
     await shot(page, '9-phone-builder');
+    // ...and during the game: the style button opens a panel with Confirm / Cancel, also on a phone
+    await page.locator('[data-action="build-eat"]').click();
+    await page.waitForFunction(() => window.__fake.faceSends > 0, null, { timeout: 15000 });
+    await page.locator('[data-action="style"]').click();
+    await page.waitForTimeout(800);
+    check(await page.evaluate(() => { const r = document.querySelector('[data-donut-style-panel]').getBoundingClientRect(); return r.top >= window.innerHeight * 0.58 && r.bottom <= window.innerHeight + 1; }), 'phone portrait, in the game: the style panel is a bottom sheet leaving the sufganiyah free');
+    check(await page.locator('[data-action="style-confirm"]').isVisible() && await page.locator('[data-action="style-cancel"]').isVisible(), 'phone portrait, in the game: Confirm and Cancel are in view');
+    await shot(page, '9-phone-style-in-game');
     await context.close();
   }
 }
